@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Lems>
+    <!-- Minimal LEMS experiment for testing LEMSParser -->
+    
+    <Target component="Sim_minimal_test"/>
+    
+    <Simulation id="Sim_minimal_test" 
+                length="100ms" 
+                step="0.1ms" 
+                target="minimal_test_network"
+                seed="42">
+        
+        <Display id="voltage_display" 
+                 title="Test Voltages"
+                 timeScale="1ms">
+            <Line id="neuron_A_v" 
+                  quantity="minimal_test_network/neuron_A/0/test_neuron_cell/v" 
+                  scale="1mV" 
+                  color="#000000"/>
+        </Display>
+        
+        <OutputFile id="voltage_output" fileName="test.v.dat">
+            <OutputColumn id="neuron_A_v" 
+                          quantity="neuron_A/0/test_neuron_cell/v"/>
+            <OutputColumn id="neuron_B_v" 
+                          quantity="neuron_B/0/test_neuron_cell/v"/>
+        </OutputFile>
+    </Simulation>
+</Lems>

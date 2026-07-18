@@ -1,0 +1,89 @@
+% NeuroML2Loihi architecture / dataflow diagram — docs version.
+%
+% Cloned from paper/figures/fig_architecture.tex (branch 148) and adapted for the
+% Sphinx/furo documentation:
+%   - the external OpenWorm/c302 reference node has been removed;
+%   - the palette is retuned to the docs theme (indigo / slate / teal).
+%
+% Self-rendering: compiles with BasicTeX (no standalone/preview class needed).
+% The document boxes the picture and ships it out on a page cropped to its size,
+% so pdflatex emits a single tight page ready for pdf2svg:
+%
+%   pdflatex architecture.tex && pdf2svg architecture.pdf architecture.svg
+%
+% Then rebuild the docs (the figure is referenced as diagrams/architecture.svg).
+
+\documentclass{article}
+\usepackage{tikz}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta}
+\pagestyle{empty}
+
+\newsavebox\figbox
+\newlength\pad \setlength\pad{3pt}
+
+\begin{document}
+\setbox\figbox=\hbox{%
+  % ---- palette (light theme: dark text on light tinted fills, tuned to the furo
+  %      docs accent — indigo primary, slate neutrals, teal backend, grape mapping) ----
+  \definecolor{indigo}{HTML}{6366F1}%
+  \definecolor{slate}{HTML}{475569}%
+  \definecolor{teal}{HTML}{0D9488}%
+  \definecolor{grape}{HTML}{7C3AED}%
+  \colorlet{filefill}{slate!8}\colorlet{filedraw}{slate!55}%
+  \colorlet{stagefill}{indigo!10}\colorlet{stagedraw}{indigo!70!black}%
+  \colorlet{hifill}{grape!14}\colorlet{hidraw}{grape!65!black}%
+  \colorlet{backfill}{teal!12}\colorlet{backdraw}{teal!60!black}%
+  \colorlet{edge}{slate!60}%
+  \colorlet{framedraw}{indigo!45}%
+  \providecommand{\sub}{\footnotesize\color{slate!70}}% inline subtitle style
+  \begin{tikzpicture}[
+    font=\small,
+    >={Latex[length=2.4mm]},
+    every node/.style={outer sep=0pt},
+    file/.style={draw=filedraw, thick, align=center, minimum height=0.95cm,
+                 minimum width=2.4cm, fill=filefill, rounded corners=2pt},
+    stage/.style={draw=stagedraw, thick, rounded corners=3pt, align=center,
+                  minimum height=1.05cm, minimum width=2.6cm, fill=stagefill},
+    hi/.style={stage, draw=hidraw, fill=hifill},
+    backend/.style={draw=backdraw, thick, rounded corners=3pt, align=center,
+                    minimum height=1.5cm, minimum width=3.0cm, fill=backfill},
+    flow/.style={->, thick, draw=edge},
+  ]
+  % ---------- framework boundary (transparent fill; drawn first, sits behind) ----------
+  % Right edge clears the Backend box, whose content is wider than its min width.
+  \draw[draw=framedraw, very thick, dashed, rounded corners=6pt]
+        (-1.5,2.15) rectangle (15.05,-3.95);
+  \node[anchor=north west, font=\small\bfseries\color{indigo!60!black}]
+        at (-1.4,2.05) {NeuroML2Loihi framework};
+  % ---------- top row: front end (parse -> map -> lava) ----------
+  \node[file]  (nml)    at (0,0)      {\textbf{NeuroML}\\[1pt]{\sub model + config}};
+  \node[stage] (parser) at (3.3,0)    {\textbf{Parser}};
+  \node[stage] (net)    at (6.6,1.0)  {\textbf{Network}\\[1pt]{\sub NetworkX graph}};
+  \node[stage] (cfg)    at (6.6,-1.0) {\textbf{Configuration}};
+  \node[hi]    (map)    at (9.7,0)    {\textbf{Mapping}\\[1pt]{\sub tags $\rightarrow$ Lava}};
+  \node[stage] (lava)   at (12.7,0)   {\textbf{Lava primitives}\\[1pt]{\sub LIF / Dense}};
+  % ---------- bottom row: back end (execute -> compare) ----------
+  \node[backend] (backend) at (12.7,-2.95)
+    {\textbf{Backend}\\[1pt]{\sub Hardware: Loihi~2 (NxCore)}\\{\sub Simulator: LoihiSim}};
+  \node[stage]   (exp) at (8.8,-2.95) {\textbf{Experiment}\\[1pt]{\sub execute + record}};
+  \node[stage]   (ana) at (5.0,-2.95) {\textbf{Analysis}\\[1pt]{\sub Van~Rossum,}\\{\sub Victor--Purpura}};
+  % ---------- edges ----------
+  \draw[flow] (nml) -- (parser);
+  \draw[flow] (parser.east) -- (net.west);
+  \draw[flow] (parser.east) -- (cfg.west);
+  \draw[flow] (net.east) -- (map.north west);
+  \draw[flow] (cfg.east) -- (map.south west);
+  \draw[flow] (map) -- (lava);
+  \draw[flow] (lava) -- (backend);
+  \draw[flow] (backend) -- (exp);
+  \draw[flow] (exp) -- (ana);
+  \end{tikzpicture}%
+}
+% Size the page exactly to the boxed picture plus a small pad, then ship it out
+% directly (bypasses LaTeX's page builder -> one tight page).
+\pdfpagewidth=\dimexpr\wd\figbox+2\pad\relax
+\pdfpageheight=\dimexpr\ht\figbox+\dp\figbox+2\pad\relax
+\hoffset=-1in \voffset=-1in
+\shipout\vbox{\vspace*{\pad}\hbox{\hspace*{\pad}\box\figbox}}%
+\end{document}

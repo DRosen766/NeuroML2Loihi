@@ -1,0 +1,6 @@
+/* Docs are light-theme only: hide the light/dark theme toggle control. */
+.theme-toggle-container,
+.theme-toggle,
+label.theme-toggle {
+  display: none !important;
+}

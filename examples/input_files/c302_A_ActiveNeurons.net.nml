@@ -1,0 +1,611 @@
+<neuroml xmlns="http://www.neuroml.org/schema/neuroml2"  xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.neuroml.org/schema/neuroml2 https://raw.github.com/NeuroML/NeuroML2/development/Schemas/NeuroML2/NeuroML_v2.3.1.xsd" id="c302_A_ActiveNeurons">
+    <notes>
+
+Parameters and setting used to generate this network:
+
+    Data reader:                    SpreadsheetDataReader
+    c302 version:                   0.11.0
+    owmeta version:                 - not installed -
+    owmeta_core version:            - not installed -
+    Cells:                          ['AS6', 'AVAL', 'AVAR', 'AVDL', 'AVDR', 'DVA', 'HSNL', 'HSNR', 'LUAL', 'LUAR', 'PDEL', 'PDER', 'PHCL', 'PLML', 'PLMR', 'PVCL', 'PVCR', 'PVR']
+    Cell stimulated:                ['PLML', 'PLMR']
+    Connection:                     []
+    Connection numbers overridden:  None
+    Connection numbers scaled:      None
+    Connection polarities override: None
+    Muscles:                        False
+
+    Known BioParameters:
+        BioParameter: chem_exc_syn_decay = 10ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_exc_syn_erev = 0mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_exc_syn_rise = 3ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_inh_syn_decay = 10ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_inh_syn_erev = -80mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_inh_syn_rise = 3ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: elec_syn_decay = 10ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: elec_syn_erev = 0mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: elec_syn_rise = 3ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_C = 3pF (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_conductance = 0.1nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_leak_reversal = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_reset = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_thresh = -30mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_C = 3pF (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_conductance = 0.1nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_leak_reversal = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_reset = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_thresh = -30mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_muscle_chem_exc_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_muscle_chem_inh_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_muscle_elec_syn_gbase = 0nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_neuron_chem_exc_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_neuron_chem_inh_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_neuron_elec_syn_gbase = 0nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: unphysiological_offset_current = 5pA (SRC: Testing IClamp, certainty 0)
+        BioParameter: unphysiological_offset_current_del = 0 ms (SRC: Testing IClamp, certainty 0)
+        BioParameter: unphysiological_offset_current_dur = 300 ms (SRC: Testing IClamp, certainty 0)
+
+</notes>
+    <expTwoSynapse id="neuron_to_neuron_elec_syn" gbase="0nS" erev="0mV" tauDecay="10ms" tauRise="3ms"/>
+    <expTwoSynapse id="neuron_to_neuron_exc_syn" gbase="0.01nS" erev="0mV" tauDecay="10ms" tauRise="3ms"/>
+    <expTwoSynapse id="neuron_to_neuron_inh_syn" gbase="0.01nS" erev="-80mV" tauDecay="10ms" tauRise="3ms"/>
+    <iafCell id="generic_muscle_iaf_cell" leakReversal="-50mV" thresh="-30mV" reset="-50mV" C="3pF" leakConductance="0.1nS"/>
+    <iafCell id="generic_neuron_iaf_cell" leakReversal="-50mV" thresh="-30mV" reset="-50mV" C="3pF" leakConductance="0.1nS"/>
+    <pulseGenerator id="offset_current" delay="0 ms" duration="300 ms" amplitude="5pA"/>
+    <network id="c302_A_ActiveNeurons">
+        <property tag="recommended_duration_ms" value="300.0"/>
+        <property tag="recommended_dt_ms" value="0.02"/>
+        <population id="AS6" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value=".5 .4 1"/>
+            <property tag="type" value="motor"/>
+            <property tag="receptor" value="ACR-14; ACR-15; CKR-2; DOP-1; DOP-3; LGC-46; NPR-3; UNC-63"/>
+            <property tag="neurotransmitter" value="Acetylcholine"/>
+            <instance id="0">
+                <location x="-1.9" y="28.25" z="-34.25"/>
+            </instance>
+        </population>
+        <population id="AVAL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="GGR-3; GLR-1; GLR-2; GLR-4; GLR-5; NMR-1; NMR-2; NPR-4; UNC-8"/>
+            <property tag="neurotransmitter" value=""/>
+            <property tag="OpenWormBackerAssignedName" value="JUD"/>
+            <instance id="0">
+                <location x="-0.55" y="-271.5" z="37.982999999999997"/>
+            </instance>
+        </population>
+        <population id="AVAR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="GGR-3; GLR-1; GLR-2; GLR-4; GLR-5; NMR-1; NMR-2; NPR-4; UNC-8"/>
+            <property tag="neurotransmitter" value=""/>
+            <instance id="0">
+                <location x="-3.5" y="-271.5" z="37.982999999999997"/>
+            </instance>
+        </population>
+        <population id="AVDL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="GLR-1; GLR-2; GLR-5; NMR-1; NMR-2; PDFR-1; UNC-8"/>
+            <property tag="neurotransmitter" value=""/>
+            <instance id="0">
+                <location x="-0.167" y="-268.699999999999989" z="37.299999999999997"/>
+            </instance>
+        </population>
+        <population id="AVDR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="GLR-1; GLR-2; GLR-5; NMR-1; NMR-2; PDFR-1; UNC-8"/>
+            <property tag="neurotransmitter" value=""/>
+            <instance id="0">
+                <location x="-4.033" y="-268.682999999999993" z="37.283000000000001"/>
+            </instance>
+        </population>
+        <population id="DVA" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron; sensory"/>
+            <property tag="receptor" value="EGL-6; FRPR-4; GGR-3; GLR-4; GLR-5; NMR-1; SER-2; SER-4; TRP-4"/>
+            <property tag="neurotransmitter" value="Acetylcholine"/>
+            <property tag="OpenWormBackerAssignedName" value="Jeff Alstott"/>
+            <instance id="0">
+                <location x="-2.345" y="394.600000000000023" z="3.678"/>
+            </instance>
+        </population>
+        <population id="HSNL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value=".5 .4 1"/>
+            <property tag="type" value="motor"/>
+            <property tag="receptor" value="EGL-6; GAR-2; GGR-2; GLR-5; LGC-53; LGC-55; MEC-6"/>
+            <property tag="neurotransmitter" value="Serotonin"/>
+            <property tag="OpenWormBackerAssignedName" value="The Stoner Neuron"/>
+            <instance id="0">
+                <location x="17.449999999999999" y="61.049999999999997" z="6.95"/>
+            </instance>
+        </population>
+        <population id="HSNR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value=".5 .4 1"/>
+            <property tag="type" value="motor"/>
+            <property tag="receptor" value="EGL-6; GAR-2; GGR-2; GLR-5; LGC-53; LGC-55; MEC-6"/>
+            <property tag="neurotransmitter" value="Serotonin"/>
+            <property tag="OpenWormBackerAssignedName" value="OpenScienceFTW"/>
+            <instance id="0">
+                <location x="-21.649999999999999" y="61.049999999999997" z="6.95"/>
+            </instance>
+        </population>
+        <population id="LUAL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="GLR-5; SER-2"/>
+            <property tag="neurotransmitter" value="Glutamate"/>
+            <property tag="OpenWormBackerAssignedName" value="VSAZEL"/>
+            <instance id="0">
+                <location x="1.35" y="403.800020000000018" z="4.1"/>
+            </instance>
+        </population>
+        <population id="LUAR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="GLR-5; SER-2"/>
+            <property tag="neurotransmitter" value="Glutamate"/>
+            <instance id="0">
+                <location x="-3.85" y="403.800020000000018" z="4.1"/>
+            </instance>
+        </population>
+        <population id="PDEL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 .2 1"/>
+            <property tag="type" value="sensory"/>
+            <property tag="receptor" value="DOP-2"/>
+            <property tag="neurotransmitter" value="Dopamine"/>
+            <instance id="0">
+                <location x="25.75" y="143.800000000000011" z="25.600000000000001"/>
+            </instance>
+        </population>
+        <population id="PDER" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 .2 1"/>
+            <property tag="type" value="sensory"/>
+            <property tag="receptor" value="DOP-2"/>
+            <property tag="neurotransmitter" value="Dopamine"/>
+            <instance id="0">
+                <location x="-27.350000000000001" y="143.800000000000011" z="25.600000000000001"/>
+            </instance>
+        </population>
+        <population id="PHCL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 .2 1"/>
+            <property tag="type" value="sensory"/>
+            <property tag="receptor" value="DOP-1"/>
+            <property tag="neurotransmitter" value="Glutamate"/>
+            <instance id="0">
+                <location x="0.75" y="408.774999999999977" z="7.275"/>
+            </instance>
+        </population>
+        <population id="PLML" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 .2 1"/>
+            <property tag="type" value="sensory"/>
+            <property tag="receptor" value="DEG-3; DES-2; DOP-1; GLR-8; MEC-2; MEC-4; MEC-6; MEC-9; PDFR-1"/>
+            <property tag="neurotransmitter" value="Glutamate"/>
+            <property tag="OpenWormBackerAssignedName" value="Isaac Spear"/>
+            <instance id="0">
+                <location x="2.5" y="410.149999999999977" z="8.175000000000001"/>
+            </instance>
+        </population>
+        <population id="PLMR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 .2 1"/>
+            <property tag="type" value="sensory"/>
+            <property tag="receptor" value="DEG-3; DES-2; DOP-1; GLR-8; MEC-2; MEC-4; MEC-6; MEC-9; PDFR-1"/>
+            <property tag="neurotransmitter" value="Glutamate"/>
+            <property tag="OpenWormBackerAssignedName" value="Altman"/>
+            <instance id="0">
+                <location x="-3.675" y="410.149999999999977" z="8.175000000000001"/>
+            </instance>
+        </population>
+        <population id="PVCL" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="PDFR-1; SER-2"/>
+            <property tag="neurotransmitter" value="Acetylcholine"/>
+            <property tag="OpenWormBackerAssignedName" value="Ramana Kumar"/>
+            <instance id="0">
+                <location x="0.85" y="404.150019999999984" z="5.5"/>
+            </instance>
+        </population>
+        <population id="PVCR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="PDFR-1; SER-2"/>
+            <property tag="neurotransmitter" value="Acetylcholine"/>
+            <property tag="OpenWormBackerAssignedName" value="J. Pablo Fernandez"/>
+            <instance id="0">
+                <location x="-3.4499998" y="404.150019999999984" z="5.5"/>
+            </instance>
+        </population>
+        <population id="PVR" component="generic_neuron_iaf_cell" size="1" type="populationList">
+            <property tag="color" value="1 0 .4"/>
+            <property tag="type" value="interneuron"/>
+            <property tag="receptor" value="NTR-1; NTR-2"/>
+            <property tag="neurotransmitter" value="Glutamate"/>
+            <instance id="0">
+                <location x="-1.85" y="407.350000000000023" z="7.7"/>
+            </instance>
+        </population>
+        <projection id="NC_AS6_AVAL_Generic_GJ" presynapticPopulation="AS6" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AS6/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AS6_AVAR_Generic_GJ" presynapticPopulation="AS6" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AS6/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_AS6_Generic_GJ" presynapticPopulation="AVAL" postsynapticPopulation="AS6" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../AS6/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_AVAR_FMRFamide" presynapticPopulation="AVAL" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_AVAR_Generic_GJ" presynapticPopulation="AVAL" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_AVDL_FMRFamide" presynapticPopulation="AVAL" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_LUAL_FMRFamide" presynapticPopulation="AVAL" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_LUAL_Generic_GJ" presynapticPopulation="AVAL" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_PVCL_Generic_GJ" presynapticPopulation="AVAL" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_PVCL_FMRFamide" presynapticPopulation="AVAL" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="10.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_PVCR_FMRFamide" presynapticPopulation="AVAL" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="6.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAL_PVCR_Generic_GJ" presynapticPopulation="AVAL" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAL/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_AS6_Generic_GJ" presynapticPopulation="AVAR" postsynapticPopulation="AS6" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../AS6/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_AS6_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="AS6" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../AS6/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_AVAL_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_AVAL_Generic_GJ" presynapticPopulation="AVAR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_AVDL_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_AVDR_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_LUAL_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_LUAR_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="LUAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../LUAR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_PDEL_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_PDER_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="PDER" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../PDER/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_PVCL_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="7.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_PVCR_Generic_GJ" presynapticPopulation="AVAR" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVAR_PVCR_FMRFamide" presynapticPopulation="AVAR" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVAR/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDL_AVAL_Glutamate" presynapticPopulation="AVDL" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDL/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="13.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDL_AVAR_Glutamate" presynapticPopulation="AVDL" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDL/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="19.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDL_LUAL_Glutamate" presynapticPopulation="AVDL" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDL/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDL_PVCL_Glutamate" presynapticPopulation="AVDL" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDL/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDR_AVAL_Glutamate" presynapticPopulation="AVDR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="16.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDR_AVAR_Glutamate" presynapticPopulation="AVDR" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDR/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="15.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDR_AVDL_Glutamate" presynapticPopulation="AVDR" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDR/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_AVDR_LUAL_Glutamate" presynapticPopulation="AVDR" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../AVDR/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_AVAL_GABA" presynapticPopulation="DVA" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_inh_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_AVAR_GABA" presynapticPopulation="DVA" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_inh_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_PDEL_GABA" presynapticPopulation="DVA" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_inh_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_PVCL_Generic_GJ" presynapticPopulation="DVA" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_PVCL_GABA" presynapticPopulation="DVA" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_inh_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_PVCR_GABA" presynapticPopulation="DVA" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_inh_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_PVR_GABA" presynapticPopulation="DVA" postsynapticPopulation="PVR" synapse="neuron_to_neuron_inh_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_DVA_PVR_Generic_GJ" presynapticPopulation="DVA" postsynapticPopulation="PVR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../DVA/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_HSNL_AVDR_Serotonin_Acetylcholine" presynapticPopulation="HSNL" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../HSNL/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_HSNL_HSNR_Generic_GJ" presynapticPopulation="HSNL" postsynapticPopulation="HSNR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../HSNL/0/generic_neuron_iaf_cell" postCellId="../HSNR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_HSNL_HSNR_Serotonin_Acetylcholine" presynapticPopulation="HSNL" postsynapticPopulation="HSNR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../HSNL/0/generic_neuron_iaf_cell" postCellId="../HSNR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_HSNR_AVDR_Serotonin_Acetylcholine" presynapticPopulation="HSNR" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../HSNR/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_HSNR_HSNL_Generic_GJ" presynapticPopulation="HSNR" postsynapticPopulation="HSNL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../HSNR/0/generic_neuron_iaf_cell" postCellId="../HSNL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_HSNR_HSNL_Serotonin_Acetylcholine" presynapticPopulation="HSNR" postsynapticPopulation="HSNL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../HSNR/0/generic_neuron_iaf_cell" postCellId="../HSNL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_AVAL_Generic_GJ" presynapticPopulation="LUAL" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_AVAL_Glutamate" presynapticPopulation="LUAL" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_AVAR_Glutamate" presynapticPopulation="LUAL" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="6.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_AVDL_Glutamate" presynapticPopulation="LUAL" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="4.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_AVDR_Glutamate" presynapticPopulation="LUAL" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_PLML_Generic_GJ" presynapticPopulation="LUAL" postsynapticPopulation="PLML" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../PLML/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAL_PVR_Generic_GJ" presynapticPopulation="LUAL" postsynapticPopulation="PVR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../LUAL/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_AVAL_Glutamate" presynapticPopulation="LUAR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_AVAR_Glutamate" presynapticPopulation="LUAR" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="7.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_AVDL_Glutamate" presynapticPopulation="LUAR" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_AVDR_Glutamate" presynapticPopulation="LUAR" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_PLMR_Generic_GJ" presynapticPopulation="LUAR" postsynapticPopulation="PLMR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../PLMR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_PVCR_Glutamate" presynapticPopulation="LUAR" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_PVR_Glutamate" presynapticPopulation="LUAR" postsynapticPopulation="PVR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_LUAR_PVR_Generic_GJ" presynapticPopulation="LUAR" postsynapticPopulation="PVR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../LUAR/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDEL_DVA_Dopamine" presynapticPopulation="PDEL" postsynapticPopulation="DVA" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PDEL/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="24.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDEL_PDER_Dopamine" presynapticPopulation="PDEL" postsynapticPopulation="PDER" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PDEL/0/generic_neuron_iaf_cell" postCellId="../PDER/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDEL_PDER_Generic_GJ" presynapticPopulation="PDEL" postsynapticPopulation="PDER" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PDEL/0/generic_neuron_iaf_cell" postCellId="../PDER/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDEL_PVCR_Generic_GJ" presynapticPopulation="PDEL" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PDEL/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDEL_PVR_Dopamine" presynapticPopulation="PDEL" postsynapticPopulation="PVR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PDEL/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDER_DVA_Dopamine" presynapticPopulation="PDER" postsynapticPopulation="DVA" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PDER/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="35.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDER_PDEL_Generic_GJ" presynapticPopulation="PDER" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PDER/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDER_PVCL_Dopamine" presynapticPopulation="PDER" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PDER/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PDER_PVCR_Dopamine" presynapticPopulation="PDER" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PDER/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PHCL_AVAL_Glutamate" presynapticPopulation="PHCL" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PHCL/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PHCL_DVA_Glutamate" presynapticPopulation="PHCL" postsynapticPopulation="DVA" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PHCL/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="6.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PHCL_LUAL_Glutamate" presynapticPopulation="PHCL" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PHCL/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PHCL_PLML_Generic_GJ" presynapticPopulation="PHCL" postsynapticPopulation="PLML" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PHCL/0/generic_neuron_iaf_cell" postCellId="../PLML/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PHCL_PVCL_Glutamate" presynapticPopulation="PHCL" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PHCL/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLML_HSNL_Glutamate" presynapticPopulation="PLML" postsynapticPopulation="HSNL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLML/0/generic_neuron_iaf_cell" postCellId="../HSNL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLML_LUAL_Generic_GJ" presynapticPopulation="PLML" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PLML/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLML_PHCL_Generic_GJ" presynapticPopulation="PLML" postsynapticPopulation="PHCL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PLML/0/generic_neuron_iaf_cell" postCellId="../PHCL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLML_PVCL_Generic_GJ" presynapticPopulation="PLML" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PLML/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_AS6_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="AS6" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../AS6/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_AVAL_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="4.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_AVAR_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_AVDL_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_AVDR_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="4.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_DVA_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="DVA" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_HSNR_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="HSNR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../HSNR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_LUAR_Generic_GJ" presynapticPopulation="PLMR" postsynapticPopulation="LUAR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../LUAR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_PDEL_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_PDER_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="PDER" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../PDER/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_PVCL_Glutamate" presynapticPopulation="PLMR" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_PVCR_Generic_GJ" presynapticPopulation="PLMR" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PLMR_PVR_Generic_GJ" presynapticPopulation="PLMR" postsynapticPopulation="PVR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PLMR/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_AVAL_Glutamate" presynapticPopulation="PVCL" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_AVAL_Generic_GJ" presynapticPopulation="PVCL" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_AVAR_Glutamate" presynapticPopulation="PVCL" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="4.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_AVDL_Glutamate" presynapticPopulation="PVCL" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_AVDR_Glutamate" presynapticPopulation="PVCL" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_DVA_Generic_GJ" presynapticPopulation="PVCL" postsynapticPopulation="DVA" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_DVA_Glutamate" presynapticPopulation="PVCL" postsynapticPopulation="DVA" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="4.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_PLML_Generic_GJ" presynapticPopulation="PVCL" postsynapticPopulation="PLML" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../PLML/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_PVCR_Glutamate" presynapticPopulation="PVCL" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCL_PVCR_Generic_GJ" presynapticPopulation="PVCL" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCL/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_AVAL_Generic_GJ" presynapticPopulation="PVCR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_AVAL_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="AVAL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../AVAL/0/generic_neuron_iaf_cell" weight="7.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_AVAR_Generic_GJ" presynapticPopulation="PVCR" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_AVAR_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="AVAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../AVAR/0/generic_neuron_iaf_cell" weight="7.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_AVDL_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="AVDL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../AVDL/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_AVDR_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="AVDR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../AVDR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_LUAR_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="LUAR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../LUAR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_PDEL_Generic_GJ" presynapticPopulation="PVCR" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_PDEL_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_PLMR_Generic_GJ" presynapticPopulation="PVCR" postsynapticPopulation="PLMR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../PLMR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_PVCL_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="3.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_PVCL_Generic_GJ" presynapticPopulation="PVCR" postsynapticPopulation="PVCL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../PVCL/0/generic_neuron_iaf_cell" weight="5.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVCR_PVR_Glutamate" presynapticPopulation="PVCR" postsynapticPopulation="PVR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVCR/0/generic_neuron_iaf_cell" postCellId="../PVR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_AS6_Glutamate" presynapticPopulation="PVR" postsynapticPopulation="AS6" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../AS6/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_DVA_Glutamate" presynapticPopulation="PVR" postsynapticPopulation="DVA" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_DVA_Generic_GJ" presynapticPopulation="PVR" postsynapticPopulation="DVA" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../DVA/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_LUAL_Generic_GJ" presynapticPopulation="PVR" postsynapticPopulation="LUAL" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../LUAL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_LUAR_Generic_GJ" presynapticPopulation="PVR" postsynapticPopulation="LUAR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../LUAR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_PDEL_Glutamate" presynapticPopulation="PVR" postsynapticPopulation="PDEL" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../PDEL/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_PDER_Glutamate" presynapticPopulation="PVR" postsynapticPopulation="PDER" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../PDER/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_PLMR_Generic_GJ" presynapticPopulation="PVR" postsynapticPopulation="PLMR" synapse="neuron_to_neuron_elec_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../PLMR/0/generic_neuron_iaf_cell" weight="2.0" delay="0ms"/>
+        </projection>
+        <projection id="NC_PVR_PVCR_Glutamate" presynapticPopulation="PVR" postsynapticPopulation="PVCR" synapse="neuron_to_neuron_exc_syn">
+            <connectionWD id="0" preCellId="../PVR/0/generic_neuron_iaf_cell" postCellId="../PVCR/0/generic_neuron_iaf_cell" weight="1.0" delay="0ms"/>
+        </projection>
+        <inputList id="Input_PLML_offset_current" population="PLML" component="offset_current">
+            <input id="0" target="../PLML/0/generic_neuron_iaf_cell" destination="synapses"/>
+        </inputList>
+        <inputList id="Input_PLMR_offset_current" population="PLMR" component="offset_current">
+            <input id="0" target="../PLMR/0/generic_neuron_iaf_cell" destination="synapses"/>
+        </inputList>
+    </network>
+</neuroml>

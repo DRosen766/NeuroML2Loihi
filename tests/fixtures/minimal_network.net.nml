@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<neuroml xmlns="http://www.neuroml.org/schema/neuroml2" 
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+         xsi:schemaLocation="http://www.neuroml.org/schema/neuroml2 https://raw.github.com/NeuroML/NeuroML2/development/Schemas/NeuroML2/NeuroML_v2.3.1.xsd" 
+         id="minimal_test_network">
+    
+    <!-- Component definitions -->
+    <iafCell id="test_neuron_cell" leakReversal="-50mV" thresh="-30mV" reset="-50mV" C="3pF" leakConductance="0.1nS"/>
+    <expTwoSynapse id="test_exc_syn" gbase="0.01nS" erev="0mV" tauDecay="10ms" tauRise="3ms"/>
+    <pulseGenerator id="test_stim" delay="50 ms" duration="100 ms" amplitude="5pA"/>
+    
+    <!-- Network structure -->
+    <network id="minimal_test_network">
+        <population id="neuron_A" component="test_neuron_cell" size="1" type="populationList">
+            <property tag="type" value="interneuron"/>
+            <instance id="0">
+                <location x="0.0" y="0.0" z="0.0"/>
+            </instance>
+        </population>
+        
+        <population id="neuron_B" component="test_neuron_cell" size="1" type="populationList">
+            <property tag="type" value="interneuron"/>
+            <instance id="0">
+                <location x="10.0" y="0.0" z="0.0"/>
+            </instance>
+        </population>
+        
+        <projection id="conn_A_to_B" presynapticPopulation="neuron_A" postsynapticPopulation="neuron_B" synapse="test_exc_syn">
+            <connection id="0" preCellId="../neuron_A/0/test_neuron_cell" postCellId="../neuron_B/0/test_neuron_cell"/>
+        </projection>
+        
+        <inputList id="stim_neuron_A" population="neuron_A" component="test_stim">
+            <input id="0" target="../neuron_A/0/test_neuron_cell" destination="synapses"/>
+        </inputList>
+    </network>
+</neuroml>

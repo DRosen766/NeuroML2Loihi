@@ -1,0 +1,21 @@
+# Documentation build dependencies.
+# Install with: pip install -r docs/requirements.txt
+# (or the packaged extra: pip install -e ".[docs]")
+#
+# The package is imported from ../src via conf.py (no install needed). Only its
+# lightweight runtime deps are listed here; heavy/uninstallable ones (lava,
+# torch, elephant, neo, quantities) are mocked in conf.py's autodoc_mock_imports.
+#
+# Sphinx / myst / furo are PINNED so local, CI, and Read the Docs render
+# identically (furo's styling and myst's output change across releases). Bump
+# these deliberately, then rebuild to confirm.
+sphinx==9.1.0
+myst-parser==5.1.0
+furo==2025.12.19
+linkify-it-py>=2.0
+
+# Lightweight runtime deps needed so autodoc can import the package modules
+# (these do not affect rendered appearance, so floors are fine).
+numpy>=1.23
+networkx>=3.0
+matplotlib>=3.5

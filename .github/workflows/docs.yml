@@ -1,0 +1,60 @@
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least-privilege by default; the deploy job elevates what it needs.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install docs dependencies
+        run: pip install -r docs/requirements.txt
+
+      # -W --keep-going turns warnings into errors so broken docstrings / links
+      # fail the PR instead of silently degrading the site. The package is
+      # imported from ./src (see docs/conf.py); heavy deps are mocked.
+      - name: Build docs
+        run: python -m sphinx -b html -W --keep-going docs docs/_build/html
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_DOCS == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/_build/html
+
+  deploy:
+    # Publishing is OFF until the repo variable DEPLOY_DOCS is set to "true"
+    # (Settings -> Secrets and variables -> Actions -> Variables). This keeps
+    # main green while the repo is private / before Pages is enabled. To turn
+    # deployment on: make Pages public-ready, set Pages source to "GitHub
+    # Actions", then set DEPLOY_DOCS=true. PRs always build to validate docs.
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_DOCS == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # Serialize deployments only (PR builds run freely); never cancel a
+    # deploy that is already publishing.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

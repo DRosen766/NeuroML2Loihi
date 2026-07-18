@@ -1,0 +1,120 @@
+<Lems>
+    
+    <!--
+
+
+Parameters and setting used to generate this network:
+
+    Data reader:                    SpreadsheetDataReader
+    c302 version:                   0.11.0
+    owmeta version:                 - not installed -
+    owmeta_core version:            - not installed -
+    Cells:                          ['AS6', 'AVAL', 'AVAR', 'AVDL', 'AVDR', 'DVA', 'HSNL', 'HSNR', 'LUAL', 'LUAR', 'PDEL', 'PDER', 'PHCL', 'PLML', 'PLMR', 'PVCL', 'PVCR', 'PVR']
+    Cell stimulated:                ['PLML', 'PLMR']
+    Connection:                     []
+    Connection numbers overridden:  None
+    Connection numbers scaled:      None
+    Connection polarities override: None
+    Muscles:                        False
+
+    Known BioParameters:
+        BioParameter: chem_exc_syn_decay = 10ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_exc_syn_erev = 0mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_exc_syn_rise = 3ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_inh_syn_decay = 10ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_inh_syn_erev = -80mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: chem_inh_syn_rise = 3ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: elec_syn_decay = 10ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: elec_syn_erev = 0mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: elec_syn_rise = 3ms (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_C = 3pF (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_conductance = 0.1nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_leak_reversal = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_reset = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: muscle_iaf_thresh = -30mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_C = 3pF (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_conductance = 0.1nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_leak_reversal = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_reset = -50mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_iaf_thresh = -30mV (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_muscle_chem_exc_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_muscle_chem_inh_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_muscle_elec_syn_gbase = 0nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_neuron_chem_exc_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_neuron_chem_inh_syn_gbase = 0.01nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: neuron_to_neuron_elec_syn_gbase = 0nS (SRC: BlindGuess, certainty 0.1)
+        BioParameter: unphysiological_offset_current = 5pA (SRC: Testing IClamp, certainty 0)
+        BioParameter: unphysiological_offset_current_del = 0 ms (SRC: Testing IClamp, certainty 0)
+        BioParameter: unphysiological_offset_current_dur = 300 ms (SRC: Testing IClamp, certainty 0)
+
+   
+    -->
+
+    <Target component="sim_c302_A_ActiveNeurons" />
+
+    <!-- Include core NeuroML2 ComponentType definitions -->
+
+    <Include file="Cells.xml" />
+    <Include file="Networks.xml" />
+    <Include file="Simulation.xml" />
+    
+    <Include file="c302_A_ActiveNeurons.net.nml" />
+
+    <!-- End of NeuroML2 content -->
+    
+
+    <Simulation id="sim_c302_A_ActiveNeurons" length="300.0ms" step="0.02ms" target="c302_A_ActiveNeurons">
+
+        <Display id="neurons" title="c302_A_ActiveNeurons: Membrane potential of a number of neurons" timeScale="1ms" xmin="-30.0" xmax="330.0" ymin="-52" ymax="-28">
+            
+            <Line id="AVAL" quantity="AVAL/0/generic_neuron_iaf_cell/v" scale="1mV" color="#e13b00" timeScale="1ms" />
+            <Line id="AVAR" quantity="AVAR/0/generic_neuron_iaf_cell/v" scale="1mV" color="#2e112a" timeScale="1ms" />
+            <Line id="PLML" quantity="PLML/0/generic_neuron_iaf_cell/v" scale="1mV" color="#32b579" timeScale="1ms" />
+            <Line id="PLMR" quantity="PLMR/0/generic_neuron_iaf_cell/v" scale="1mV" color="#000000" timeScale="1ms" />
+            
+        </Display>
+
+        <OutputFile id="neurons_v" fileName="c302_A_ActiveNeurons.dat">
+            <OutputColumn id="AVAL_v" quantity="AVAL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="AVAR_v" quantity="AVAR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PLML_v" quantity="PLML/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PLMR_v" quantity="PLMR/0/generic_neuron_iaf_cell/v"/>
+        </OutputFile>
+
+        <OutputFile id="all_neurons_v" fileName="c302_A_ActiveNeurons.all_neurons.dat">
+            <OutputColumn id="AS6_v" quantity="AS6/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="AVAL_v" quantity="AVAL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="AVAR_v" quantity="AVAR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="AVDL_v" quantity="AVDL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="AVDR_v" quantity="AVDR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="DVA_v" quantity="DVA/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="HSNL_v" quantity="HSNL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="HSNR_v" quantity="HSNR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="LUAL_v" quantity="LUAL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="LUAR_v" quantity="LUAR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PDEL_v" quantity="PDEL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PDER_v" quantity="PDER/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PHCL_v" quantity="PHCL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PLML_v" quantity="PLML/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PLMR_v" quantity="PLMR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PVCL_v" quantity="PVCL/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PVCR_v" quantity="PVCR/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PVR_v" quantity="PVR/0/generic_neuron_iaf_cell/v"/>
+        </OutputFile>
+
+        <!--
+        Spike recordings are globally restricted to PLML/PLMR across all
+        c302 model levels (Minimal, PLM, ActiveNeurons, Full). These are
+        the only neurons that actually fire under the current stimulation
+        protocols, so recording spike activity from other neurons would
+        waste probe budget. Voltage recording is unaffected and remains
+        driven by cells_to_plot.
+        -->
+        <OutputFile id="spikes" fileName="c302_A_ActiveNeurons.spiking.dat">
+            <OutputColumn id="PLML_v" quantity="PLML/0/generic_neuron_iaf_cell/v"/>
+            <OutputColumn id="PLMR_v" quantity="PLMR/0/generic_neuron_iaf_cell/v"/>
+        </OutputFile>
+    </Simulation>
+
+
+</Lems>

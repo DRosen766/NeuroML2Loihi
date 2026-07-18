@@ -1,0 +1,107 @@
+[build-system]
+requires = ["setuptools>=61.0,<82", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuroml-loihi"
+version = "1.0.0"
+description = "NeuroML/LEMS to Loihi 2 toolchain"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "NeuroML2Loihi Contributors"}
+]
+keywords = ["neuroml", "lems", "loihi", "neuromorphic", "spiking-neural-networks"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+dependencies = [
+    "networkx>=3.0",
+    "numpy>=1.23",
+    "elephant>=1.0.0",
+    "neo>=0.13.0",
+    "quantities>=0.15.0",
+    "matplotlib>=3.5",
+    "torch>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "black>=23.0",
+    "ruff>=0.1.0",
+    "jupyter>=1.0.0",
+]
+analysis = [
+    "matplotlib>=3.5",
+    "numpy>=1.20",
+]
+docs = [
+    # Pinned so local / CI / Read the Docs render identically. See docs/requirements.txt.
+    "sphinx==9.1.0",
+    "myst-parser==5.1.0",
+    "furo==2025.12.19",
+    "linkify-it-py>=2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/DRosen766/NeuroML2Loihi"
+Documentation = "https://github.com/DRosen766/NeuroML2Loihi/tree/main/docs"
+Repository = "https://github.com/DRosen766/NeuroML2Loihi"
+"Bug Tracker" = "https://github.com/DRosen766/NeuroML2Loihi/issues"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v"
+
+[tool.black]
+line-length = 100
+target-version = ["py310", "py311", "py312"]
+include = '\.pyi?$'
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "PT"]
+# N806 (non-lowercase variable in function) is intentionally allowed: uppercase
+# names (weight matrices W, voltages V, currents I, etc.) are standard scientific
+# notation throughout the network/comparison code and reflow to lowercase would
+# reduce readability. Everything else is enforced (CI runs `ruff check`).
+ignore = ["N806"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]  # Allow unused imports in __init__.py
+
+[tool.coverage.run]
+source = ["src/neuroml2loihi"]
+omit = [
+    "*/tests/*",
+    "*/test_*.py",
+]
+
+[tool.coverage.report]
+fail_under = 35
+show_missing = true
+precision = 2
