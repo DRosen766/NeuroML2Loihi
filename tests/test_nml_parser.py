@@ -192,7 +192,7 @@ class TestNMLParserProjections:
     def test_parse_projections(self):
         """Test that projections are parsed and added as edges."""
         fixture_path = Path(__file__).parent / "fixtures" / "minimal_network.net.nml"
-        parser = NMLParser(fixture_path)
+        parser = NMLParser(fixture_path, edges=True)
         graph = parser.parse()
 
         # Check edge exists
@@ -202,7 +202,7 @@ class TestNMLParserProjections:
     def test_projection_edge_attributes(self):
         """Test that projection edges have correct attributes."""
         fixture_path = Path(__file__).parent / "fixtures" / "minimal_network.net.nml"
-        parser = NMLParser(fixture_path)
+        parser = NMLParser(fixture_path, edges=True)
         graph = parser.parse()
 
         # Get edge data
@@ -279,7 +279,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             # Should have exactly 3 edges (one per connection)
@@ -325,7 +325,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             # Should have exactly 3 edges
@@ -375,7 +375,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             # Should have exactly 3 edges (2 parallel edges from proj1 + 1 from proj2)
@@ -451,7 +451,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             # Should have 2 edges from connectionWD elements
@@ -511,7 +511,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             # Should have 3 edges (2 connection + 1 connectionWD)
@@ -566,7 +566,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             edge_data = graph.get_edge_data("pop1[0]", "pop2[0]", 0)
@@ -604,7 +604,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             edge_data = graph.get_edge_data("pop1[0]", "pop2[0]", 0)
@@ -642,7 +642,7 @@ class TestNMLParserProjections:
             temp_file = f.name
 
         try:
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             edge_data = graph.get_edge_data("pop1[0]", "pop2[0]", 0)
@@ -745,7 +745,7 @@ class TestNMLParserIntegration:
     def test_parse_complete_minimal_network(self):
         """Test parsing a complete minimal network."""
         fixture_path = Path(__file__).parent / "fixtures" / "minimal_network.net.nml"
-        parser = NMLParser(fixture_path)
+        parser = NMLParser(fixture_path, edges=True)
         graph = parser.parse()
 
         # Verify structure
@@ -845,7 +845,7 @@ class TestNMLParserIntegration:
 
         try:
             # Parse the network
-            parser = NMLParser(temp_file)
+            parser = NMLParser(temp_file, edges=True)
             graph = parser.parse()
 
             # Verify node count (2 + 3 + 1 = 6 neurons)

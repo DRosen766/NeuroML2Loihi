@@ -78,6 +78,9 @@ napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 napoleon_include_init_with_doc = False
 napoleon_use_rtype = True
+# Dataclass "Attributes:" sections as :ivar: fields, so they do not duplicate
+# the attribute entries autodoc generates for the dataclass fields.
+napoleon_use_ivar = True
 
 # -- MyST --------------------------------------------------------------------
 

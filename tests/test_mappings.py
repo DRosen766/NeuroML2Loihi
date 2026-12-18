@@ -18,6 +18,9 @@ from neuroml2loihi.mappings import (
     register_mapping,
 )
 
+#: Built-in input components (no Lava process of their own).
+INPUT_TAGS = {"pulseGenerator", "spikeArray", "SpikeSourcePoisson"}
+
 
 class TestNEUROPROCMAPPING:
     """Test suite for NEUROPROCMAPPING dictionary."""
@@ -225,6 +228,10 @@ class TestLavaIntegration:
         mapping = get_mapping()
 
         for tag in mapping:
+            # Input components (pulse generators, spike sources) have no
+            # process of their own: they become spike rows / bias.
+            if tag in INPUT_TAGS:
+                continue
             # Use get_process_for_tag to handle both plain-class and dict formats
             process = get_process_for_tag(tag)
             assert hasattr(
@@ -241,25 +248,39 @@ class TestLavaIntegration:
 
         # All resolved process classes should be types
         for tag in mapping:
+            if tag in INPUT_TAGS:
+                continue
             proc = get_process_for_tag(tag)
             assert isinstance(
                 proc, type
             ), f"Expected process class for '{tag}', got {type(proc)}"
 
-    def test_default_iafcell_mapping_has_params(self):
-        """Test that the default iafCell mapping uses the extended dict format
-        with params to demonstrate the per-mapping params feature."""
-        from neuroml2loihi.mappings import get_params_for_tag, get_process_for_tag
+    def test_default_iafcell_mapping_is_derived(self):
+        """The default iafCell mapping is a mapping function, not constants."""
+        from neuroml2loihi.mappings import (
+            get_mapping_function,
+            get_params_for_tag,
+            get_process_for_tag,
+        )
 
-        # iafCell should resolve to LIF
-        process = get_process_for_tag("iafCell")
-        assert process.__name__ == "LIF"
+        assert get_process_for_tag("iafCell").__name__ == "LIF"
+        assert callable(get_mapping_function("iafCell"))
+        # No hard-coded constants any more
+        assert get_params_for_tag("iafCell") == {}
 
-        # iafCell should carry default params (du, dv)
-        params = get_params_for_tag("iafCell")
-        assert isinstance(params, dict)
-        assert "du" in params
-        assert "dv" in params
+    def test_paper_v1_mappings_restore_constants(self):
+        """use_paper_v1_mappings() brings back the static v1 constants."""
+        from neuroml2loihi.mappings import (
+            PAPER_V1_CONSTANTS,
+            get_mapping_function,
+            get_params_for_tag,
+            use_paper_v1_mappings,
+        )
+
+        use_paper_v1_mappings("hw")
+        assert get_params_for_tag("iafCell") == PAPER_V1_CONSTANTS["hw"]
+        assert get_params_for_tag("iafCell") == {"vth": 131071, "du": 49, "dv": 8}
+        assert get_mapping_function("iafCell") is None
 
 
 class TestAutomaticInitialization:

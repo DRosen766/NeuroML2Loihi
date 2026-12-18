@@ -1,16 +1,17 @@
 [build-system]
-requires = ["setuptools>=61.0,<82", "wheel"]
+requires = ["setuptools>=77.0,<82", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "neuroml-loihi"
-version = "1.0.0"
+version = "2.0.0"
 description = "NeuroML/LEMS to Loihi 2 toolchain"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
-    {name = "NeuroML2Loihi Contributors"}
+    {name = "Danny Rosen", email = "daniel20@vt.edu"}
 ]
 keywords = ["neuroml", "lems", "loihi", "neuromorphic", "spiking-neural-networks"]
 classifiers = [
@@ -18,7 +19,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -28,6 +28,7 @@ classifiers = [
 dependencies = [
     "networkx>=3.0",
     "numpy>=1.23",
+    "scipy>=1.9",
     "elephant>=1.0.0",
     "neo>=0.13.0",
     "quantities>=0.15.0",
@@ -66,6 +67,10 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"neuroml2loihi.backends.spike_logger" = ["*.c", "*.h"]
+"neuroml2loihi.backends.input_injector" = ["*.c", "*.h"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

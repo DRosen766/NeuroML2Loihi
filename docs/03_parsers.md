@@ -8,7 +8,8 @@ readers for a subset of them, not the formats themselves.
 
 ## NMLParser
 
-Reads a NeuroML (`.nml`) file into a `networkx.MultiDiGraph` representing the network.
+Reads a NeuroML (`.nml`) file into a `networkx.MultiDiGraph` representing the network:
+neurons as nodes, connections as per-projection tables (see {doc}`02_ir`).
 
 ### Supported NeuroML Subset
 
@@ -23,10 +24,24 @@ Supports the [c302](https://github.com/openworm/c302) subset (the OpenWorm
 from neuroml2loihi.parsers.nml import NMLParser
 
 parser = NMLParser("model.net.nml")
-graph = parser.parse()
+graph = parser.parse()                                # connections as projection tables
+edge_graph = NMLParser("model.net.nml", edges=True).parse()  # one networkx edge each
 ```
 
-Neurons become nodes; synaptic connections become edges.
+Neurons become nodes. Synaptic connections become per-projection tables in
+`graph.graph["projections"]`, or edges with `edges=True` for graph tooling.
+
+**Streaming.** The file is read with `xml.etree.ElementTree.iterparse`. Each
+`<connection>` / `<connectionWD>` is converted to compact typed buffers as it is
+read and is never kept in the XML tree, so parsing never builds a DOM of every
+connection (that DOM was 10.9 GB for the 2 GB Brunel N12500 file). Brunel N12500
+parses in about 50 s with a 0.81 GB peak.
+
+**Errors.** Malformed XML raises `ParseError("Failed to parse XML file: ...")`, an
+unreadable file raises `ParseError("Error reading NeuroML file: ...")`, and a
+connection with an unparsable delay raises
+`ParseError("Projection '<id>': bad delay '<value>'")`. In the default table mode,
+a connection to a cell that no population defines also raises `ParseError`.
 
 ## LEMSParser
 

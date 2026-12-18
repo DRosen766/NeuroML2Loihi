@@ -15,6 +15,11 @@ from neuroml2loihi.exceptions import CompileError, ParseError
 from neuroml2loihi.ir.config import Configuration
 from neuroml2loihi.networks.network import Network
 
+# These suites test assembly structure with attribute-less components and a
+# bare Configuration(), which only the static (v1) mappings accept. The
+# derived built-ins are covered in test_builtins.py / test_network_derived.py.
+pytestmark = pytest.mark.usefixtures("legacy_mappings")
+
 
 class TestNetworkConstruction:
     """Test suite for Network class construction."""
@@ -780,7 +785,7 @@ class TestWeightScaleFactors:
     def test_recurrent_scale_factor_zero_zeros_weights(self):
         """recurrent_weight_scale_factor=0 is allowed and zeros recurrent weights.
 
-        Active-scaling experiments (issue #236) set this to 0 to disable
+        Active-scaling experiments set this to 0 to disable
         connectome propagation while keeping the synapse topology, so only
         input-driven neurons spike.
         """

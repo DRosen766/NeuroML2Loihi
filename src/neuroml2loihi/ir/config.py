@@ -47,6 +47,10 @@ class OutputFileSpec:
         )
 
 
+_TRUE_STRINGS = frozenset({"true", "yes", "on", "1"})
+_FALSE_STRINGS = frozenset({"false", "no", "off", "0"})
+
+
 class Configuration:
     """Configuration object for simulation parameters and experiment settings.
 
@@ -178,6 +182,29 @@ class Configuration:
             Parameter value or default.
         """
         return self.parameters.get(key, default)
+
+    def get_flag(self, key: str, default: bool) -> bool:
+        """Get a boolean parameter, accepting bools and ``"true"``/``"false"`` strings.
+
+        Args:
+            key: Parameter name (e.g. ``"record_voltage"``).
+            default: Value used when the parameter is absent.
+
+        Raises:
+            ValueError: If the value is not a recognisable boolean.
+        """
+        value = self.parameters.get(key, default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int | float) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if text in _TRUE_STRINGS:
+                return True
+            if text in _FALSE_STRINGS:
+                return False
+        raise ValueError(f"Parameter '{key}' must be a boolean, got {value!r}")
 
     def to_dict(self) -> dict[str, Any]:
         """Convert configuration to dictionary for serialization.

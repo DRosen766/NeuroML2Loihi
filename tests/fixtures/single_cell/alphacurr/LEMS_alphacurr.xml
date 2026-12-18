@@ -1,0 +1,19 @@
+<Lems>
+    <Target component="sim"/>
+    <Include file="Cells.xml"/>
+    <Include file="Networks.xml"/>
+    <Include file="Simulation.xml"/>
+    <Include file="PyNN.xml"/>
+    <Include file="alphacurr.net.nml"/>
+    <Simulation id="sim" length="30ms" step="0.025ms" target="alphacurr" seed="0">
+        <OutputFile id="v" fileName="alphacurr.v.dat">
+            <OutputColumn id="v" quantity="pop/0/cell/v"/>
+        </OutputFile>
+        <OutputFile id="spikes" fileName="alphacurr.n2l.spikes">
+            <OutputColumn id="pop_v" quantity="pop/0/cell/v"/>
+        </OutputFile>
+        <EventOutputFile id="events" fileName="alphacurr.spikes" format="TIME_ID">
+            <EventSelection id="0" select="pop/0/cell" eventPort="spike"/>
+        </EventOutputFile>
+    </Simulation>
+</Lems>

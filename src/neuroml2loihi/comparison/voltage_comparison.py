@@ -21,6 +21,44 @@ from neuroml2loihi.exceptions import ArtifactError
 logger = logging.getLogger(__name__)
 
 
+def time_aligned_slices(
+    times_a: np.ndarray, times_b: np.ndarray
+) -> tuple[slice, slice]:
+    """Slices that pair two sampled series by time stamp, not by index.
+
+    NEURON's output starts with the initial state at ``t = 0``; N2L's starts at
+    ``t = dt`` (the state after the first update). Pairing by index would
+    compare each N2L sample with the NEURON sample one step earlier. Both
+    series must share one step ``dt``; the first sample of each fixes the
+    offset between them.
+
+    Args:
+        times_a: Sample times of series A (seconds, ascending, uniform step).
+        times_b: Sample times of series B, on the same step.
+
+    Returns:
+        ``(slice_a, slice_b)`` selecting the overlapping samples, equal length.
+
+    Raises:
+        ValueError: If a series has fewer than two samples, the steps differ, or
+            the series do not overlap.
+    """
+    times_a = np.asarray(times_a, dtype=float)
+    times_b = np.asarray(times_b, dtype=float)
+    if times_a.size < 2 or times_b.size < 2:
+        raise ValueError("time alignment needs at least two samples per series")
+    dt = float(times_a[1] - times_a[0])
+    dt_b = float(times_b[1] - times_b[0])
+    if not np.isclose(dt, dt_b, rtol=1e-6, atol=0.0):
+        raise ValueError(f"sample steps differ: {dt} vs {dt_b}")
+    offset = int(round((times_b[0] - times_a[0]) / dt))  # B starts `offset` steps later
+    start_a, start_b = max(offset, 0), max(-offset, 0)
+    n = min(times_a.size - start_a, times_b.size - start_b)
+    if n <= 0:
+        raise ValueError("series do not overlap in time")
+    return slice(start_a, start_a + n), slice(start_b, start_b + n)
+
+
 def _parse_voltage_dat_rows(voltage_dat_file_path: Path) -> np.ndarray:
     """Parse tab-separated voltage rows with tolerant trailing-empty handling.
 
@@ -258,7 +296,8 @@ def extract_experiment_voltage_signal(
             )
 
         n_timesteps = voltages.shape[0]
-        times = np.arange(n_timesteps) * timestep
+        # Row r is the state after update r + 1, at (r + 1) * dt.
+        times = (np.arange(n_timesteps) + 1) * timestep
 
         signal = convert_to_neo_analog_signal(
             voltages, times, units=units, time_units="s"

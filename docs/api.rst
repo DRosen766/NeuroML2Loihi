@@ -16,6 +16,9 @@ Intermediate representation
 .. automodule:: neuroml2loihi.ir.config
    :members:
 
+.. automodule:: neuroml2loihi.ir.connections
+   :members:
+
 Parsers
 -------
 
@@ -34,10 +37,31 @@ Networks
 .. automodule:: neuroml2loihi.networks.network
    :members:
 
+.. automodule:: neuroml2loihi.networks.connectivity
+   :members:
+
 Mappings
 --------
 
 .. automodule:: neuroml2loihi.mappings
+   :members:
+
+.. automodule:: neuroml2loihi.mappings.builtins
+   :members:
+
+.. automodule:: neuroml2loihi.mappings.quantize
+   :members:
+
+.. automodule:: neuroml2loihi.mappings.units
+   :members:
+
+Shared inputs
+-------------
+
+.. automodule:: neuroml2loihi.inputs.spike_files
+   :members:
+
+.. automodule:: neuroml2loihi.reference
    :members:
 
 Backends

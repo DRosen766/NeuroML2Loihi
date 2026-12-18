@@ -17,5 +17,6 @@ linkify-it-py>=2.0
 # Lightweight runtime deps needed so autodoc can import the package modules
 # (these do not affect rendered appearance, so floors are fine).
 numpy>=1.23
+scipy>=1.9
 networkx>=3.0
 matplotlib>=3.5

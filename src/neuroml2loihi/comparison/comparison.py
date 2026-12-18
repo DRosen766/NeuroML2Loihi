@@ -431,10 +431,18 @@ class Comparison:
             n_ref = ref_sig.shape[1]
             n_exp = exp_sig.shape[1]
 
-            # Align signal lengths by truncating to the shorter one
-            n_samples = min(ref_sig.shape[0], exp_sig.shape[0])
-            ref_sig = ref_sig[:n_samples]
-            exp_sig = exp_sig[:n_samples]
+            # Pair samples by time stamp, then keep the overlap: the
+            # reference starts at t = 0, the experiment at t = dt.
+            from neuroml2loihi.comparison.voltage_comparison import (
+                time_aligned_slices,
+            )
+
+            ref_slice, exp_slice = time_aligned_slices(
+                ref_sig.times.rescale("s").magnitude,
+                exp_sig.times.rescale("s").magnitude,
+            )
+            ref_sig = ref_sig[ref_slice]
+            exp_sig = exp_sig[exp_slice]
 
             # Build combined signal: (n_samples, n_ref + n_exp)
             import quantities as _pq

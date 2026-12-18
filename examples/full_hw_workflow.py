@@ -20,9 +20,12 @@ graph = nml_parser.parse()
 lems_parser = LEMSParser(Path("examples/input_files/LEMS_c302_A_PLM.xml").expanduser())
 config = lems_parser.parse()
 
-# Build network
+# Build network: every parameter is derived from the NML and quantized for
+# Loihi 2 (see quantization.json in the run directory). To reproduce the
+# paper-v1 hand-tuned constants instead, call
+# neuroml2loihi.mappings.use_paper_v1_mappings("hw") before building.
 get_mapping()
-network = Network(graph=graph, config=config, input_weight_scale_factor=5)
+network = Network(graph=graph, config=config, backend="hw")
 
 # Create and run experiment
 backend = HardwareBackend(config)

@@ -293,10 +293,14 @@ class TestComparisonVoltageMode:
 
     @pytest.fixture
     def reference_voltage_dat(self, tmp_path):
-        """Reference voltage .dat file with 2 neurons and 3 timesteps."""
+        """Reference voltage .dat file with 2 neurons and 3 timesteps.
+
+        NEURON-style: the initial state at t = 0 plus one sample per step
+        (N + 1 rows), so it overlaps the experiment's t = dt .. 3 dt.
+        """
         dat_file = tmp_path / "reference_voltage.dat"
-        times = [0.0, 0.001, 0.002]
-        voltages = [[-66.0, -71.0], [-65.0, -70.0], [-64.0, -69.0]]
+        times = [0.0, 0.001, 0.002, 0.003]
+        voltages = [[-66.0, -71.0], [-65.0, -70.0], [-64.0, -69.0], [-63.0, -68.0]]
         write_voltage_dat(dat_file, times, voltages)
         return dat_file
 
@@ -461,3 +465,46 @@ class TestVoltageComparisonIntegration:
         # Verify cross-correlation via Elephant directly
         ccf = cross_correlation_function(signal, channel_pairs=[[0, 1]])
         assert isinstance(ccf, neo.AnalogSignal)
+
+
+# ---------------------------------------------------------------------------
+# Time alignment
+# ---------------------------------------------------------------------------
+
+
+class TestTimeAlignedSlices:
+    """Pairing NEURON (t = 0 ..) and N2L (t = dt ..) samples by time stamp."""
+
+    def test_neuron_starts_one_step_earlier(self):
+        from neuroml2loihi.comparison import time_aligned_slices
+
+        neuron = np.arange(5) * 0.1  # 0.0 .. 0.4: initial state + 4 steps
+        n2l = (np.arange(4) + 1) * 0.1  # 0.1 .. 0.4
+        a, b = time_aligned_slices(neuron, n2l)
+        np.testing.assert_allclose(neuron[a], n2l[b])
+        assert (a, b) == (slice(1, 5), slice(0, 4))
+
+    def test_either_order_and_equal_grids(self):
+        from neuroml2loihi.comparison import time_aligned_slices
+
+        early = np.arange(5) * 0.1
+        late = (np.arange(4) + 1) * 0.1
+        a, b = time_aligned_slices(late, early)
+        np.testing.assert_allclose(late[a], early[b])
+        assert time_aligned_slices(early, early) == (slice(0, 5), slice(0, 5))
+
+    def test_float_noise_in_time_stamps(self):
+        from neuroml2loihi.comparison import time_aligned_slices
+
+        neuron = np.arange(4) * 2.5e-5 + 1e-19
+        n2l = (np.arange(3) + 1) * 2.5e-5
+        a, b = time_aligned_slices(neuron, n2l)
+        assert (a, b) == (slice(1, 4), slice(0, 3))
+
+    def test_rejects_different_steps_and_no_overlap(self):
+        from neuroml2loihi.comparison import time_aligned_slices
+
+        with pytest.raises(ValueError, match="steps differ"):
+            time_aligned_slices(np.arange(3) * 0.1, np.arange(3) * 0.2)
+        with pytest.raises(ValueError, match="do not overlap"):
+            time_aligned_slices(np.arange(3) * 0.1, np.arange(3) * 0.1 + 1.0)

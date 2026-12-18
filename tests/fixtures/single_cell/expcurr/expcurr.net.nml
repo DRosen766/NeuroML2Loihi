@@ -1,0 +1,25 @@
+<neuroml xmlns="http://www.neuroml.org/schema/neuroml2" id="expcurr">
+    <IF_curr_exp id="cell" cm="0.001" i_offset="0.0" tau_syn_E="0.1" tau_syn_I="0.1" v_init="0.0" tau_m="20.0" tau_refrac="2.0" v_reset="0.0" v_rest="0.0" v_thresh="20.0"/>
+    <expCurrSynapse id="syn" tau_syn="0.1"/>
+    <spikeArray id="sa">
+        <spike id="0" time="5.0ms"/>
+        <spike id="1" time="5.5ms"/>
+        <spike id="2" time="6.0ms"/>
+        <spike id="3" time="12.0ms"/>
+        <spike id="4" time="20.0ms"/>
+        <spike id="5" time="20.4ms"/>
+    </spikeArray>
+    <network id="expcurr">
+        <population id="pop" component="cell" size="1" type="populationList">
+            <instance id="0"><location x="0" y="0" z="0"/></instance>
+        </population>
+        <population id="src" component="sa" size="1" type="populationList">
+            <instance id="0"><location x="0" y="0" z="0"/></instance>
+        </population>
+        <projection id="src_pop" presynapticPopulation="src" postsynapticPopulation="pop"
+                    synapse="syn">
+            <connectionWD id="0" preCellId="../src/0/sa" postCellId="../pop/0/cell"
+                          weight="0.1" delay="0.025ms"/>
+        </projection>
+    </network>
+</neuroml>

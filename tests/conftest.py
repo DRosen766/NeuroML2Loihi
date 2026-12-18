@@ -34,6 +34,29 @@ def _file_has_backend_references(path: Path) -> bool:
     return any(pattern.search(content) for pattern in _BACKEND_PATTERNS)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_mapping_registry():
+    """Restore the built-in mapping registry after every test.
+
+    Tests register static/custom mappings; without this they would leak into
+    later tests (and silently switch them to legacy assembly mode).
+    """
+    yield
+    from neuroml2loihi.mappings import reset_mappings
+
+    reset_mappings()
+
+
+@pytest.fixture
+def legacy_mappings():
+    """Use the paper-v1 static mappings (v1 assembly) for one test."""
+    pytest.importorskip("lava.proc.lif.process")
+    from neuroml2loihi.mappings import use_paper_v1_mappings
+
+    use_paper_v1_mappings("sim")
+    return
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--run-backend-tests",

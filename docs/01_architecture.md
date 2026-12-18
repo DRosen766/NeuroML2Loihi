@@ -14,11 +14,17 @@ reference.
 The tool separates concerns into a few high-level packages:
 
 - **Parsers** — an abstract `Parser(file)` contract with two implementations: `NMLParser`
-  turns a NeuroML file into a `networkx.MultiDiGraph` (neurons, synapses, connectivity),
+  turns a NeuroML file into a `networkx.MultiDiGraph` (neurons as nodes, connectivity as
+  per-projection tables, or edges with `edges=True`),
   and `LEMSParser` turns a LEMS file into a `Configuration` (runtime + simulation settings).
-- **Networks** — the `Network` class binds a parsed graph and `Configuration`, using
-  `Mapping` for NeuroML-tag-to-process lookups, and assembles them into interconnected
-  Loihi processes.
+- **Mappings** — one registry of mapping functions, one per NeuroML tag, that derive
+  Lava parameters analytically from each component's attributes and the run's `dt`
+  (`neuroml2loihi.mappings.builtins`), followed by a fixed-point conversion for the
+  simulator or Loihi 2 (`neuroml2loihi.mappings.quantize`). Every run records the
+  derivation in `mapping.json`. See `src/neuroml2loihi/mappings/README.md`.
+- **Networks** — the `Network` class binds a parsed graph and `Configuration`, calls the
+  mapping function of every cell, synapse and input component, and assembles the results
+  into interconnected Loihi processes.
 - **Backends** — `Backend` and its `Hardware`/`Simulator` subclasses select where a run
   executes: physical Loihi 2 or the Loihi 2 simulator.
 - **Experiment** — ties a `Network`, `Backend`, and `Configuration` together, executes the
