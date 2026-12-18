@@ -11,7 +11,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from neuroml2loihi.comparison import parse_voltage_dat_file
+from neuroml2loihi.comparison import parse_voltage_dat_file, time_aligned_slices
 
 logger = logging.getLogger(__name__)
 
@@ -82,15 +82,19 @@ def _load_and_align(
     times_b, voltages_b = parse_voltage_dat_file(path_b)
     voltages_b = (voltages_b * scale_b) + shift_b
 
-    n_samples = min(len(times_a), len(times_b))
+    # Pair rows by time stamp, not index: NEURON starts at t = 0,
+    # N2L at t = dt.
+    slice_a, slice_b = time_aligned_slices(times_a, times_b)
+    n_samples = slice_a.stop - slice_a.start
     n_neurons = min(voltages_a.shape[1], voltages_b.shape[1])
 
     if n_samples == 0 or n_neurons == 0:
         raise ValueError("No overlapping samples or neurons available for comparison")
 
-    if len(times_a) != len(times_b):
+    if n_samples != len(times_a) or n_samples != len(times_b):
         logger.warning(
-            "Timepoint mismatch: file A has %d, file B has %d. Truncating to %d.",
+            "Timepoint mismatch: file A has %d, file B has %d. Comparing the %d "
+            "samples that share a time stamp.",
             len(times_a),
             len(times_b),
             n_samples,
@@ -111,10 +115,10 @@ def _load_and_align(
     )
 
     return ComparisonData(
-        times_a=times_a[:n_samples],
-        voltages_a=voltages_a[:n_samples, :n_neurons],
-        times_b=times_b[:n_samples],
-        voltages_b=voltages_b[:n_samples, :n_neurons],
+        times_a=times_a[slice_a],
+        voltages_a=voltages_a[slice_a, :n_neurons],
+        times_b=times_b[slice_b],
+        voltages_b=voltages_b[slice_b, :n_neurons],
     )
 
 

@@ -51,13 +51,18 @@ def create_simple_network(num_neurons: int = 10) -> nx.DiGraph:
     graph.graph["components"] = {
         "lif_cell": {
             "type": "iafCell",
+            # NeuroML iafCell: tau_m = C / leakConductance = 1 nF / 50 nS = 20 ms
             "attributes": {
-                "v_thresh": "-50mV",
-                "v_reset": "-65mV",
-                "v_rest": "-65mV",
-                "tau_m": "20ms",
-                "cm": "1nF",
+                "leakReversal": "-65mV",
+                "thresh": "-50mV",
+                "reset": "-65mV",
+                "C": "1nF",
+                "leakConductance": "50nS",
             },
+        },
+        "excitatory": {
+            "type": "expTwoSynapse",
+            "attributes": {"gbase": "1nS", "erev": "0mV", "tauRise": "1ms", "tauDecay": "5ms"},
         },
         "pulse_input": {
             "type": "pulseGenerator",
@@ -115,8 +120,11 @@ def run_experiment(backend_type: str, num_neurons: int = 10) -> dict:
         timestep=0.001,  # 1ms
     )
 
-    # Create network (assembly happens automatically)
-    network = Network(graph=graph, config=config)
+    # Create network (assembly happens automatically). Derived parameters are
+    # converted for the backend the experiment will run on.
+    network = Network(
+        graph=graph, config=config, backend="hw" if backend_type == "hardware" else "sim"
+    )
 
     # Create backend
     if backend_type == "hardware":

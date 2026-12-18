@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -11,15 +12,77 @@ import networkx as nx
 import numpy as np
 
 from neuroml2loihi.backends.base import Backend
-from neuroml2loihi.exceptions import ArtifactError, RunError
+from neuroml2loihi.exceptions import ArtifactError, CompileError, RunError
+from neuroml2loihi.experiments.json_io import dump_json
+from neuroml2loihi.experiments.spike_logger import LoggerGroup, VoltageLog
 from neuroml2loihi.ir.config import Configuration, OutputFileSpec
+from neuroml2loihi.ir.connections import connection_count
 from neuroml2loihi.networks.network import Network
 
 logger = logging.getLogger(__name__)
 
+#: Output time convention. Lava records each process's state *after*
+#: every step, so recorded row ``r`` is the state after update ``r + 1``, at
+#: ``t = (r + 1) * dt`` (Lava step ``T`` is NEURON time ``T * dt``). Output rows
+#: therefore run ``dt .. N * dt``; NEURON's own output adds the initial state at
+#: ``t = 0``. Recorded in ``metadata.json`` as ``time_convention``.
+TIME_CONVENTION = "end_of_step"
+
+
+def sample_time(row: int, dt: float) -> float:
+    """Simulation time of recorded row ``row``: ``(row + 1) * dt`` (see :data:`TIME_CONVENTION`)."""
+    return (row + 1) * dt
+
+
+def sample_row(time_s: float, dt: float) -> int:
+    """Recorded row of a time on the step grid (inverse of :func:`sample_time`)."""
+    return int(round(time_s / dt)) - 1
+
 #: ``np.trapz`` was renamed to ``np.trapezoid`` in NumPy 2.0 (the old name was
 #: removed). Resolve whichever exists so we support numpy>=1.23 and numpy>=2.0.
 _trapezoid = getattr(np, "trapezoid", getattr(np, "trapz", None))
+
+
+@dataclass(frozen=True)
+class SpikeColumn:
+    """One recorded neuron's column of the batched spike recorder.
+
+    Attributes:
+        recorder: The shared Monitor (sim) or StateProbe (hw) over
+            ``Receiver(shape=(width,)).payload``.
+        column: This neuron's position in the Receiver.
+        width: Number of neurons the Receiver records.
+    """
+
+    recorder: Any
+    column: int
+    width: int
+
+
+def spike_probe_objects(spike_recorders: list[tuple[int, SpikeColumn]]) -> list[Any]:
+    """Distinct recorder objects behind ``(neuron_idx, SpikeColumn)`` entries, in order.
+
+    All entries share one recorder; hardware run configs need each StateProbe
+    exactly once in ``callback_fxs``. Recorders that are not run callbacks (the
+    embedded-CPU spike logger's :class:`LoggerGroup` handles) are skipped.
+    """
+    seen: dict[int, Any] = {}
+    for _, column in spike_recorders:
+        if isinstance(column.recorder, LoggerGroup):  # not a run callback
+            continue
+        seen.setdefault(id(column.recorder), column.recorder)
+    return list(seen.values())
+
+
+def voltage_probe_objects(voltage_recorder: Any) -> list[Any]:
+    """Run callbacks among the hardware voltage recorders (StateProbes).
+
+    The combined logger's :class:`~neuroml2loihi.experiments.spike_logger.VoltageLog`
+    handle is not a run callback and is skipped.
+    """
+    if not isinstance(voltage_recorder, list):
+        return []
+    return [r for r in voltage_recorder if not isinstance(r, VoltageLog)]
 
 
 class Experiment:
@@ -54,7 +117,9 @@ class Experiment:
                 ``time_stamp``, ``vdd_power``, ``vddm_power``, ``vddio_power``,
                 ``total_power``, ``static_vdd_power``, ``static_vddm_power``,
                 ``static_vddio_power``, ``static_total_power``,
-                ``num_alloc_chips``, ``num_available_chips``.
+                ``num_alloc_chips``, ``num_available_chips``. Also attaches
+                lava's ``Loihi2ExecutionTime`` probe: energy is mean power x
+                on-chip execution time.
             memory_metrics: List of memory-utilisation metric names to collect
                 during hardware execution (e.g. ``["total_mpds"]``).  Only valid
                 when using ``HardwareBackend``.  Supported values:
@@ -78,10 +143,22 @@ class Experiment:
         ):
             self.power_metrics.insert(0, "time_stamp")
         self._results: dict[str, Any] | None = None
-        self._input_source: Any | None = None  # Lava input source (SourceRingBuffer)
-        self._input_adapter: Any | None = None  # PyToNxAdapter (hardware only)
+        self._input_source: Any | None = None  # Lava input source process
+        self._input_adapter: Any | None = None  # input injector / PyToNxAdapter (hardware only)
         self._power_logger: Any | None = None  # Loihi2Power profiler (hardware only)
+        self._time_logger: Any | None = None  # Loihi2ExecutionTime (with power)
         self._memory_logger: Any | None = None  # Loihi2Memory profiler (hardware only)
+        # Batched spike recorder payloads, read once per recorder.
+        self._spike_matrix_cache: dict[int, np.ndarray] = {}
+        # Embedded-CPU spike logger: event files and their recorder handles.
+        self._spike_logger_dir: str | None = None
+        self._spike_logger_groups: list[Any] = []
+        self._spike_logger_direct: bool | None = None
+        #: Hardware spike recorder actually built ("logger" / "receiver"), for results.
+        self._spike_recorder_used: str | None = None
+        self._voltage_log: Any | None = None  # VoltageLog of the combined logger
+        self._voltage_recorder_used: str | None = None
+        self._logger_channel_packets: list[int] = []  # LMT -> host channel need per logger
 
         seed = config.get_parameter("seed") if hasattr(config, "get_parameter") else None
         if seed is not None:
@@ -164,6 +241,11 @@ class Experiment:
         # Import Lava components
         from lava.magma.core.run_conditions import RunSteps
 
+        from neuroml2loihi.backends.hardware import HardwareBackend
+
+        if isinstance(self.backend, HardwareBackend):
+            self._validate_hardware_neuron_model()
+
         # Step 1: Create input processes based on .nml inputList
         input_spike_data = self._create_input_processes()
 
@@ -180,15 +262,13 @@ class Experiment:
             # For hardware backend, pass callback functions for StateProbes
             from neuroml2loihi.backends.hardware import HardwareBackend
 
+            self._validate_network_backend()
             if isinstance(self.backend, HardwareBackend):
                 self._validate_hardware_integer_neuron_params()
 
                 # Hardware backend: pass StateProbe objects as callbacks
-                probe_objects = [probe for _, probe in spike_recorder]
-                voltage_probe_objects = (
-                    voltage_recorder if isinstance(voltage_recorder, list) else []
-                )
-                callback_fxs = probe_objects + voltage_probe_objects
+                probe_objects = spike_probe_objects(spike_recorder)
+                callback_fxs = probe_objects + voltage_probe_objects(voltage_recorder)
 
                 # Add hardware profilers (power / memory) if requested. Both are
                 # NxSdkCallbackFx instances appended to the probe callbacks so a
@@ -202,6 +282,12 @@ class Experiment:
                         num_steps=num_steps
                     )
                     callback_fxs = callback_fxs + [self._power_logger]
+                    # On-chip execution time, the run time energy is computed
+                    # over: the power samples' time_stamp is not run time.
+                    self._time_logger = loihi2_profiler.Loihi2ExecutionTime(
+                        **self._execution_time_probe_args(num_steps)
+                    )
+                    callback_fxs = callback_fxs + [self._time_logger]
                     logger.info(
                         "Running hw with energy profiling for metrics: "
                         f"{self.power_metrics}"
@@ -231,8 +317,17 @@ class Experiment:
             )
 
             # Run the network
+            run_kwargs: dict[str, Any] = {}
+            compile_config = self._logger_compile_config()
+            if compile_config is not None:
+                run_kwargs["compile_config"] = compile_config
+                logger.info("Lava compile_config %s", compile_config)
+            if isinstance(self.backend, HardwareBackend):
+                # The synapse processes hold their own copies; Lava forks its
+                # workers from this process, so free the build matrices first.
+                self.network.release_build_data()
             self.network.neuron_process.run(
-                condition=RunSteps(num_steps=num_steps), run_cfg=run_config
+                condition=RunSteps(num_steps=num_steps), run_cfg=run_config, **run_kwargs
             )
             logger.debug(
                 f"Network execution completed on {type(self.backend).__name__}"
@@ -244,6 +339,7 @@ class Experiment:
             # Stop all processes
             self.network.neuron_process.stop()
             logger.debug("Stopped all Lava processes")
+            self._cleanup_spike_logger()
 
             return results
 
@@ -254,7 +350,86 @@ class Experiment:
                     self.network.neuron_process.stop()
             except Exception:
                 pass
+            self._cleanup_spike_logger()
             raise RunError(f"Lava execution failed: {e}") from e
+
+    def _validate_hardware_neuron_model(self) -> None:
+        """Fail before building a hardware run whose neuron process has no Loihi 2 model.
+
+        lava-loihi 0.7.0 implements ``LIFRefractory`` only on the CPU. Without a
+        Loihi 2 model Lava silently selects the CPU one and compilation fails
+        later, when it is wired to neurocore synapses. A model added with
+        :func:`~neuroml2loihi.backends.hardware.register_hw_proc_models` is used.
+
+        Raises:
+            CompileError: For a ``LIFRefractory`` network with no Loihi 2 model.
+        """
+        from neuroml2loihi.backends.hardware import has_hw_proc_model
+
+        proc = getattr(self.network, "neuron_process", None)
+        if proc is None:
+            return
+        cls = type(proc)
+        if cls.__name__ == "LIFRefractory" and cls.__module__ == "lava.proc.lif.process":
+            if not has_hw_proc_model(cls):
+                raise CompileError(
+                    "LIFRefractory (iafRefCell, IF_curr_exp, IF_curr_alpha) has no Loihi 2 "
+                    "process model in lava-loihi: run it on the simulator backend, or "
+                    "register a Loihi 2 model with "
+                    "neuroml2loihi.backends.register_hw_proc_models({LIFRefractory: Model})."
+                )
+
+    def _logger_compile_config(self) -> dict[str, Any] | None:
+        """Lava ``compile_config`` with LMT -> host channels deep enough for the whole run.
+
+        ``None`` without embedded-CPU loggers. The depth is the largest need of
+        any logger (``config.parameters["logger_channel_packets"]`` overrides
+        it) and goes only to the LMT -> host channels
+        (:func:`~neuroml2loihi.backends.spike_logger.processes.install_lmt_out_channel_depth`),
+        not ``pypy_channel_size``, which would size every Python channel too.
+        """
+        if not self._logger_channel_packets:
+            return None
+        from neuroml2loihi.experiments.spike_logger import LMT_OUT_CHANNEL_KEY
+
+        override = self.config.get_parameter("logger_channel_packets", None)
+        size = int(override) if override is not None else max(self._logger_channel_packets)
+        try:
+            from neuroml2loihi.backends.spike_logger.processes import (
+                install_lmt_out_channel_depth,
+            )
+
+            install_lmt_out_channel_depth()
+        except ImportError:  # no lava-loihi (compile-only / tests): nothing to size
+            pass
+        return {LMT_OUT_CHANNEL_KEY: size, "channel_slack": 16}
+
+    def _cleanup_spike_logger(self) -> None:
+        """Remove the spike logger's event files, if any."""
+        if self._spike_logger_dir is not None:
+            import shutil
+
+            shutil.rmtree(self._spike_logger_dir, ignore_errors=True)
+            self._spike_logger_dir = None
+
+    def _validate_network_backend(self) -> None:
+        """Check the network was converted for the backend it runs on (derived mode).
+
+        Raises:
+            RunError: If a derived network was quantized for the other backend.
+        """
+        from neuroml2loihi.backends.hardware import HardwareBackend
+
+        if getattr(self.network, "mode", None) != "derived":
+            return
+        expected = "hw" if isinstance(self.backend, HardwareBackend) else "sim"
+        actual = getattr(self.network, "backend", None)
+        if isinstance(actual, str) and actual != expected:
+            raise RunError(
+                f"Network parameters were converted for backend '{actual}' but the "
+                f"experiment runs on {type(self.backend).__name__}; build the network "
+                f"with Network(..., backend='{expected}')"
+            )
 
     def _validate_hardware_integer_neuron_params(self) -> None:
         """Validate integer-only neuron parameters before hardware execution.
@@ -274,9 +449,14 @@ class Experiment:
             if name not in params:
                 continue
             value = params[name]
-            if isinstance(value, (int, np.integer)):
+            if isinstance(value, np.ndarray):
+                if np.issubdtype(value.dtype, np.integer) or np.all(np.mod(value, 1) == 0):
+                    continue
+                invalid_params.append((name, value))
                 continue
-            if isinstance(value, (float, np.floating)) and float(value).is_integer():
+            if isinstance(value, int | np.integer):
+                continue
+            if isinstance(value, float | np.floating) and float(value).is_integer():
                 continue
             invalid_params.append((name, value))
 
@@ -289,88 +469,25 @@ class Experiment:
                 "integers (value * 2**12)."
             )
 
-    def _create_input_processes(self) -> dict[str, Any] | None:
-        """Create input processes from NeuroML inputList.
+    def _create_input_processes(self) -> list[list[int]] | None:
+        """Return the external input spike rows computed by the network.
 
-        Parses the graph's inputList to create spike patterns for input neurons.
-        For PulseGenerator inputs, creates spike trains based on timing parameters.
+        Every input mapping (pulse generators, spike arrays, Poisson sources,
+        replayed spike files) is resolved during network assembly; see
+        :meth:`Network._create_input_process`. Row ``i`` drives column ``i``
+        of the network's input process.
 
         Returns:
-            Dictionary mapping input target neurons to spike data, or None if no inputs.
+            List of per-input step lists (in input order), or None if there
+            are no spiking inputs.
         """
-        if "inputs" not in self.network.graph.graph:
-            logger.info("No inputs in graph, skipping input process creation")
+        rows = list(getattr(self.network, "input_rows", []) or [])
+        if not rows:
+            logger.info("No spiking external inputs")
             return None
-
-        inputs = self.network.graph.graph.get("inputs", [])
-        if not inputs:
-            logger.info("Empty inputList, skipping input process creation")
-            return None
-
-        components = self.network.graph.graph.get("components", {})
-        input_spike_data = {}
-
-        # Calculate total timesteps
-        num_steps = self.config.num_steps
-
-        for inp in inputs:
-            target = inp.get("target")
-            component_id = inp.get("component")
-
-            if not target or not component_id:
-                logger.warning(f"Input missing target or component: {inp}")
-                continue
-
-            # Get component definition
-            if component_id not in components:
-                logger.warning(f"Input component '{component_id}' not found")
-                continue
-
-            component_def = components[component_id]
-            component_type = component_def.get("type")
-
-            # Create spike pattern based on component type
-            if component_type == "pulseGenerator":
-                # Extract timing parameters
-                attrs = component_def.get("attributes", {})
-                delay = self._parse_time(attrs.get("delay", "0ms"))
-                duration = self._parse_time(attrs.get("duration", "0ms"))
-                # LEMS may override the NML's hardcoded pulse duration so the
-                # stimulus fires for the full simulation length (used by the
-                # recording-length benchmarks where the NML's 300 ms default
-                # would otherwise leave the network unstimulated past 300 ms).
-                duration_override = self.config.parameters.get(
-                    "input_duration_seconds"
-                )
-                if duration_override is not None:
-                    duration = float(duration_override)
-
-                # Convert to timesteps
-                delay_steps = int(delay / self.config.timestep)
-                duration_steps = int(duration / self.config.timestep)
-
-                # Create spike pattern: spikes during pulse duration
-                spike_times = []
-                for t in range(
-                    delay_steps, min(delay_steps + duration_steps, num_steps)
-                ):
-                    spike_times.append(t)
-
-                input_spike_data[target] = spike_times
-                logger.debug(
-                    f"Created input for {target}: {len(spike_times)} spikes "
-                    f"from step {delay_steps} to {delay_steps + duration_steps}"
-                )
-            else:
-                logger.warning(
-                    f"Unsupported input component type '{component_type}' for {target}"
-                )
-
-        if input_spike_data:
-            logger.info(
-                f"Created input spike patterns for {len(input_spike_data)} targets"
-            )
-        return input_spike_data if input_spike_data else None
+        total = sum(len(r) for r in rows)
+        logger.info(f"Using {len(rows)} external input rows ({total} spikes)")
+        return rows
 
     def _parse_time(self, time_str: str) -> float:
         """Parse time string with units to seconds.
@@ -405,7 +522,7 @@ class Experiment:
         multiplier = unit_map.get(unit.lower(), 1.0)
         return value * multiplier
 
-    def _connect_input_processes(self, input_spike_data: dict[str, Any]) -> None:
+    def _connect_input_processes(self, input_spike_data: Any) -> None:
         """Connect input spike sources to Network's input_process.
 
         Creates backend-specific input processes:
@@ -413,22 +530,18 @@ class Experiment:
         - Simulator: SourceRingBuffer + Dense
 
         Args:
-            input_spike_data: Dictionary mapping target neurons to spike times.
+            input_spike_data: Per-input step lists (row ``i`` drives input
+                column ``i``), or a legacy ``{target: steps}`` dict.
         """
         from neuroml2loihi.backends.hardware import HardwareBackend
 
-        # Get target neuron indices
-        target_indices = []
-        for target in input_spike_data.keys():
-            if target in self.network._node_to_idx:
-                target_indices.append(self.network._node_to_idx[target])
-
-        if not target_indices:
+        rows = self._as_rows(input_spike_data)
+        if not rows:
             logger.warning("No valid input targets found in network")
             return
 
         num_steps = self.config.num_steps
-        num_inputs = len(input_spike_data)
+        num_inputs = len(rows)
 
         # Check backend type and create appropriate input processes
         if isinstance(self.backend, HardwareBackend):
@@ -438,88 +551,86 @@ class Experiment:
             # Simulator backend: use SourceRingBuffer pattern
             self._connect_simulator_input(input_spike_data, num_inputs, num_steps)
 
+    @staticmethod
+    def _as_rows(input_spike_data: Any) -> list[Any]:
+        """Normalise input data to a list of per-input step sequences (rows are not copied)."""
+        if input_spike_data is None:
+            return []
+        if isinstance(input_spike_data, dict):
+            return list(input_spike_data.values())
+        return list(input_spike_data)
+
     def _build_spike_raster(
-        self, input_spike_data: dict[str, Any], num_inputs: int, num_steps: int
+        self, input_spike_data: Any, num_inputs: int, num_steps: int
     ) -> np.ndarray:
-        """Build spike raster array from input spike data.
+        """Build the RingBuffer raster from per-input step lists.
 
         Args:
-            input_spike_data: Dictionary mapping target neurons to spike times.
-            num_inputs: Number of input neurons.
+            input_spike_data: Per-input step lists in input-column order (or a
+                legacy ``{target: steps}`` dict, in insertion order).
+            num_inputs: Number of input columns.
             num_steps: Number of timesteps.
 
         Returns:
             Spike raster array of shape (num_inputs, num_steps) with dtype int32.
         """
         spike_pattern = np.zeros((num_inputs, num_steps), dtype=np.int32)
-
-        for i, (target, spike_times) in enumerate(input_spike_data.items()):  # NOQA: B007
-            for t in spike_times:
-                if 0 <= t < num_steps:
-                    spike_pattern[i, t] = 1
-
+        # One numpy scatter per row: no Python loop over spikes (37.5M input
+        # spikes at Brunel N12500) and no full-size temporary index arrays.
+        for i, row in enumerate(self._as_rows(input_spike_data)[:num_inputs]):
+            steps = np.asarray(row, dtype=np.int64).ravel()
+            if steps.size:
+                spike_pattern[i, steps[(steps >= 0) & (steps < num_steps)]] = 1
         return spike_pattern
 
-    def _get_input_weights(self, num_inputs: int) -> np.ndarray:
-        """Get input weight matrix from network or create default identity matrix.
-
-        Args:
-            num_inputs: Number of input neurons.
-
-        Returns:
-            Weight matrix for input connections.
-        """
-        def _to_int_weights(raw_weights: Any) -> np.ndarray:
-            # Lava Dense stores data in `weights.init`; tests often use ndarrays.
-            candidate = getattr(raw_weights, "init", raw_weights)
-            return np.rint(np.asarray(candidate)).astype(np.int32)
-
-        if self.network.input_process is not None:
-            # Try to extract weights from existing input_process
-            # Note: input_process should be a Dense process with weights
-            if hasattr(self.network.input_process, "weights"):
-                # Public attribute
-                return _to_int_weights(self.network.input_process.weights)
-            elif hasattr(self.network.input_process, "_weights"):
-                # Private attribute (fallback for compatibility)
-                logger.debug("Using private _weights attribute from input_process")
-                return _to_int_weights(self.network.input_process._weights)
-            else:
-                logger.warning(
-                    "input_process has no weights attribute, using identity matrix"
-                )
-                return np.eye(num_inputs, dtype=np.int32)
-        else:
-            # Default to identity matrix if no input_process
-            logger.debug("No input_process found, using identity weights")
-            return np.eye(num_inputs, dtype=np.int32)
-
     def _connect_hardware_input(
-        self, input_spike_data: dict[str, Any], num_inputs: int, num_steps: int
+        self, input_spike_data: Any, num_inputs: int, num_steps: int
     ) -> None:
-        """Connect input for hardware backend using RingBuffer + PyToNxAdapter.
+        """Connect hardware input: step-grouped source -> embedded-CPU injector -> input synapses.
+
+        ``config.parameters["hw_input"]``: ``"packed"`` (default) sends each
+        step's spikes as a bitmask to ``PackedSpikeInjector`` on an embedded
+        CPU; ``"adapter"`` sends one word per input to lava's ``PyToNxAdapter``
+        (27 host -> LMT packets per step at N3425: 7.4 steps/s).
+
+        The source holds the input events grouped by step instead of a dense
+        ``inputs x steps`` raster (Lava's ``RingBuffer``): 150 MB instead of
+        ~1.8 GB of rasters at Brunel N12500 (37.5M spikes, 12,500 inputs,
+        12,000 steps). It emits the same vector per step.
 
         Args:
-            input_spike_data: Dictionary mapping target neurons to spike times.
+            input_spike_data: Per-input step lists in input-column order (or a
+                legacy ``{target: steps}`` dict, in insertion order).
             num_inputs: Number of input neurons.
             num_steps: Number of timesteps.
         """
-        from lava.proc.embedded_io.spike import PyToNxAdapter
-        from lava.proc.io.source import RingBuffer as SourceRingBuffer
+        from neuroml2loihi.inputs.sparse_events import events_by_step
 
-        # Build spike raster
-        spike_pattern = self._build_spike_raster(
-            input_spike_data, num_inputs, num_steps
+        mode = self.config.get_parameter("hw_input", "packed")
+        if mode not in ("packed", "adapter"):
+            raise ValueError(f"hw_input must be 'packed' or 'adapter', got {mode!r}")
+        ptr, idx = events_by_step(self._as_rows(input_spike_data), num_inputs, num_steps)
+        logger.info(
+            f"Hardware input ({mode}): {num_inputs} inputs, {idx.size} events over {num_steps} "
+            f"steps (sparse source, {(ptr.nbytes + idx.nbytes) / 2**20:.0f} MB)"
         )
-        logger.debug(f"Hardware input spikes shape: {spike_pattern.shape}")
+        if mode == "packed":
+            # Bitmask of ceil(n/32) words per step -> embedded injector: 32x fewer
+            # words on the host -> LMT channel than PyToNxAdapter's one per input.
+            from neuroml2loihi.backends.input_injector.processes import PackedSpikeInjector
+            from neuroml2loihi.inputs.sparse_source import PackedSpikeSource
 
-        # Create RingBuffer source (emits spikes from the time raster)
-        inp = SourceRingBuffer(data=spike_pattern)
+            batch = self._input_batch(num_inputs)
+            inp = PackedSpikeSource(ptr=ptr, idx=idx, num_inputs=num_inputs, batch=batch)
+            py2nx = PackedSpikeInjector(n=num_inputs, batch=batch)
+        else:
+            from lava.proc.embedded_io.spike import PyToNxAdapter
 
-        # Create PyToNxAdapter for hardware compatibility
-        py2nx = PyToNxAdapter(shape=(num_inputs,))
+            from neuroml2loihi.inputs.sparse_source import SparseSpikeSource
 
-        # Connect: RingBuffer -> PyToNxAdapter
+            inp = SparseSpikeSource(ptr=ptr, idx=idx, num_inputs=num_inputs)
+            py2nx = PyToNxAdapter(shape=(num_inputs,))
+        del ptr, idx
         inp.s_out.connect(py2nx.inp)
 
         # Store reference to input source
@@ -530,13 +641,35 @@ class Experiment:
         if self.network.input_process is not None:
             py2nx.out.connect(self.network.input_process.s_in)
             logger.info(
-                f"Connected {num_inputs} hardware input sources via PyToNxAdapter"
+                f"Connected {num_inputs} hardware input sources via {type(py2nx).__name__}"
             )
         else:
             logger.warning("Network has no input_process to connect input to")
 
+    def _input_batch(self, num_inputs: int) -> int:
+        """Steps of packed input per host -> embedded-CPU message.
+
+        ``config.parameters["hw_input_batch"]``; default: as many steps as fit
+        the injector's buffer (``MAX_PACKED_WORDS``), at most
+        ``config.parameters["hw_input_max_batch"]`` (default: no extra cap).
+        The board delivers ~46 host messages/s whatever their size (Brunel
+        no-recording sweep, 1-38 words/step), so steps/s ~ 46 x batch.
+        """
+        from neuroml2loihi.inputs.sparse_source import MAX_PACKED_WORDS, packed_words
+
+        words = packed_words(num_inputs)
+        batch = self.config.get_parameter("hw_input_batch", None)
+        if batch is None:
+            cap = self.config.get_parameter("hw_input_max_batch", None)
+            batch = MAX_PACKED_WORDS // words
+            if cap:
+                batch = min(batch, int(cap))
+            batch = max(1, batch)
+        logger.info("Packed input: %d words/step, %d steps per host message", words, int(batch))
+        return int(batch)
+
     def _connect_simulator_input(
-        self, input_spike_data: dict[str, Any], num_inputs: int, num_steps: int
+        self, input_spike_data: Any, num_inputs: int, num_steps: int
     ) -> None:
         """Connect input for simulator backend using SourceRingBuffer.
 
@@ -571,23 +704,24 @@ class Experiment:
     def _setup_recording(self) -> tuple[Any, Any]:
         """Set up recording mechanisms for spikes and states.
 
-        Creates Monitor processes for simulator backend.
-        For hardware backend, creates Receiver processes with Dense connections
-        following the hardware-compatible Dense->Receiver pattern.
+        Spikes go through one batched ``Sparse`` → ``Receiver`` chain on both
+        backends (see :meth:`_build_spike_recorders`), read by a ``Monitor`` on
+        the simulator and a ``StateProbe`` on hardware.
 
         Returns:
-            Tuple of (spike_recorder, voltage_recorder) processes.
-            For simulator: both are Monitor processes
-            For hardware: both are Receiver processes connected via Dense
+            Tuple ``(spike_recorders, voltage_recorder)``. ``spike_recorders`` is a
+            list of ``(neuron_idx, SpikeColumn)`` entries. ``voltage_recorder`` is
+            a ``Monitor`` (or ``None``) on the simulator and a list of at most one
+            ``StateProbe`` on hardware.
         """
         from neuroml2loihi.backends.hardware import HardwareBackend
 
         if isinstance(self.backend, HardwareBackend):
-            # Hardware backend: use Dense->Receiver pattern
             return self._setup_hardware_recording()
-        else:
-            # Simulator backend: use Monitor processes
-            return self._setup_simulator_recording()
+        if self._spike_recorder_kind() == "logger":
+            logger.info("spike_recorder=logger is hardware-only; the simulator uses the Receiver")
+        # "auto" means the Receiver on the simulator; nothing to report.
+        return self._setup_simulator_recording()
 
     def _resolve_quantity(self, quantity: str) -> tuple[str, int | None]:
         """Resolve a LEMS OutputColumn ``quantity`` path to a network neuron index.
@@ -601,8 +735,15 @@ class Experiment:
             Tuple ``(neuron_name, neuron_idx_or_None)``. ``neuron_idx`` is ``None``
             if the name cannot be resolved against the assembled network.
         """
-        neuron_name = quantity.split("/")[0]
+        parts = quantity.split("/")
+        neuron_name = parts[0]
         node_to_idx = self.network._node_to_idx
+        # "Pop/<i>/<component>/v" addresses instance i of a multi-instance
+        # population (previously every column resolved to the first node).
+        if len(parts) >= 2 and parts[1].isdigit():
+            indexed = f"{parts[0]}[{parts[1]}]"
+            if indexed in node_to_idx:
+                return indexed, node_to_idx[indexed]
         if neuron_name in node_to_idx:
             return neuron_name, node_to_idx[neuron_name]
         for node_name, idx in node_to_idx.items():
@@ -638,38 +779,50 @@ class Experiment:
     def _setup_simulator_recording(self) -> tuple[Any, Any]:
         """Set up recording for the simulator backend.
 
-        Spikes: per-neuron Dense → Receiver → Monitor chain, one per unique
-        neuron in ``config.spike_output_file()``. If no spike OutputFile is
-        configured, no spike recorders are created.
+        Spikes: one ``Sparse`` → ``Receiver`` → ``Monitor`` chain for every
+        neuron in ``config.spike_output_file()`` (:meth:`_build_spike_recorders`).
+        If no spike OutputFile is configured, no spike recorders are created.
         Voltage: a single Monitor over the full ``neuron_process.v`` Var
         (over-recording here is intentional — the .dat write step filters
-        columns via ``voltage_output_files()``).
+        columns via ``voltage_output_files()``), unless
+        ``config.parameters["record_voltage"]`` is false.
 
         Returns:
             ``(spike_recorders, voltage_monitor)`` where ``spike_recorders`` is
-            a list of ``(neuron_idx, Monitor)`` tuples (possibly empty).
+            a list of ``(neuron_idx, SpikeColumn)`` entries (possibly empty) and
+            ``voltage_monitor`` is ``None`` when voltage recording is off.
         """
-        from lava.proc.dense.process import Dense
         from lava.proc.monitor.process import Monitor
         from lava.proc.receiver.process import Receiver
 
         num_steps = self.config.num_steps
-        num_neurons = len(self.network._node_list)
 
-        spike_recorders = self._build_per_neuron_spike_recorders(
-            num_neurons=num_neurons,
+        spike_recorders = self._build_spike_recorders(
             make_recorder=lambda receiver: self._monitor_receiver_payload(
                 Monitor(), receiver, num_steps
             ),
-            dense_cls=Dense,
             receiver_cls=Receiver,
         )
 
+        if not self._record_voltage():
+            return spike_recorders, None
         voltage_monitor = Monitor()
         voltage_monitor.probe(target=self.network.neuron_process.v, num_steps=num_steps)
         logger.debug("Connected voltage monitor to neuron.v (full process state)")
 
         return spike_recorders, voltage_monitor
+
+    def _record_voltage(self) -> bool:
+        """Whether to record ``neuron_process.v`` (``config.parameters["record_voltage"]``).
+
+        The voltage recording covers every neuron for every step
+        (``num_steps x num_neurons`` values), so large runs that only need
+        spikes can turn it off. Voltage ``.dat`` files are then skipped.
+        """
+        record = self.config.get_flag("record_voltage", True)
+        if not record:
+            logger.info("Voltage recording disabled (record_voltage = false)")
+        return record
 
     @staticmethod
     def _monitor_receiver_payload(monitor: Any, receiver: Any, num_steps: int) -> Any:
@@ -680,33 +833,75 @@ class Experiment:
     def _setup_hardware_recording(self) -> tuple[Any, Any]:
         """Set up recording for the hardware backend.
 
-        Spikes: per-neuron Dense → Receiver → StateProbe chain, one per unique
-        neuron in ``config.spike_output_file()``. If no spike OutputFile is
-        configured, no spike probes are created.
-        Voltage: a single StateProbe over the full ``neuron_process.v`` Var
-        (over-recording here is intentional — the .dat write step filters
-        columns via ``voltage_output_files()``).
+        Spikes (``config.parameters["spike_recorder"]``, :meth:`_spike_recorder_kind`):
+        embedded-CPU spike loggers (:meth:`_build_logger_spike_recorders`) or one
+        ``Sparse`` → ``Receiver`` → ``StateProbe`` chain
+        (:meth:`_build_spike_recorders`) for every neuron in
+        ``config.spike_output_file()``; none if no spike OutputFile is configured.
+
+        Voltage (:meth:`_voltage_recorder_kind`), unless
+        ``config.parameters["record_voltage"]`` is false: the first spike logger
+        as a ``CombinedLogger`` that also sends every neuron's ``v``, or a single
+        StateProbe over ``neuron_process.v``. Both cover the full process state
+        (the .dat write step filters columns via ``voltage_output_files()``).
 
         Returns:
-            ``(spike_probes, voltage_probes)`` where ``spike_probes`` is a list
-            of ``(neuron_idx, StateProbe)`` tuples (possibly empty) and
-            ``voltage_probes`` is a list with at most one StateProbe over ``v``.
+            ``(spike_recorders, voltage_recorders)``: a list of ``(neuron_idx,
+            SpikeColumn)`` entries (possibly empty) and a list with at most one
+            voltage recorder (a ``StateProbe`` or a ``VoltageLog``).
+
+        Raises:
+            RunError: If ``spike_recorder=logger`` or ``voltage_recorder=logger``
+                was asked for and does not fit.
         """
-        from lava.proc.dense.process import Dense
         from lava.proc.receiver.process import Receiver
         from lava.utils.loihi2_state_probes import StateProbe
 
-        num_neurons = len(self.network._node_list)
-
-        spike_probes = self._build_per_neuron_spike_recorders(
-            num_neurons=num_neurons,
-            make_recorder=lambda receiver: StateProbe(receiver.payload),
-            dense_cls=Dense,
-            receiver_cls=Receiver,
-        )
+        kind = self._spike_recorder_kind()
+        vkind = self._voltage_recorder_kind()
+        want_vlog = self._record_voltage() and vkind in ("auto", "logger")
+        spike_probes: list[tuple[int, SpikeColumn]] | None = None
+        if kind in ("auto", "logger"):
+            # With voltage first (first logger = CombinedLogger); if only that does
+            # not fit and voltage may fall back, spikes alone.
+            attempts = [True, False] if want_vlog and vkind == "auto" else [want_vlog]
+            error: RunError | None = None
+            for with_voltage in attempts:
+                try:
+                    spike_probes = self._build_logger_spike_recorders(with_voltage=with_voltage)
+                    self._spike_recorder_used = "logger"
+                    break
+                except RunError as e:
+                    # Planning fails before any process is created, so retrying is clean.
+                    error = e
+                    logger.warning("Embedded-CPU logger does not fit: %s", e)
+            if spike_probes is None:
+                if kind == "logger":
+                    assert error is not None
+                    raise error
+                logger.warning("Recording spikes with the Receiver")
+        if spike_probes is None:
+            spike_probes = self._build_spike_recorders(
+                make_recorder=lambda receiver: StateProbe(receiver.payload),
+                receiver_cls=Receiver,
+            )
+            self._spike_recorder_used = "receiver"
 
         voltage_probes: list[Any] = []
+        if not self._record_voltage():
+            return spike_probes, voltage_probes
+        if self._voltage_log is not None:
+            self._voltage_recorder_used = "logger"
+            logger.info("Voltage recorded by the combined embedded-CPU logger (every neuron)")
+            return spike_probes, [self._voltage_log]
+        if vkind == "logger":
+            raise RunError(
+                "voltage_recorder=logger: needs the combined logger (spike logger on, "
+                f"<= MAX_V_WORDS neurons); spike recorder used: {self._spike_recorder_used}. "
+                "Use voltage_recorder=auto or probe"
+            )
         try:
+            self._voltage_recorder_used = "probe"
             voltage_probes.append(StateProbe(self.network.neuron_process.v))
             logger.info("Hardware voltage StateProbe attached to neuron.v (full process state)")
         except Exception as e:
@@ -717,31 +912,254 @@ class Experiment:
 
         return spike_probes, voltage_probes
 
-    def _build_per_neuron_spike_recorders(
+    #: Values of ``config.parameters["spike_recorder"]``.
+    SPIKE_RECORDERS = ("auto", "receiver", "logger")
+    #: Values of ``config.parameters["voltage_recorder"]``.
+    VOLTAGE_RECORDERS = ("auto", "logger", "probe")
+
+    def _voltage_recorder_kind(self) -> str:
+        """Hardware voltage recorder: ``"auto"`` (default), ``"logger"`` or ``"probe"``.
+
+        ``config.parameters["voltage_recorder"]``. ``logger``: the first spike
+        logger becomes a ``CombinedLogger`` that also sends every neuron's ``v``
+        each step (needs the spike logger and <= ``MAX_V_WORDS`` neurons);
+        ``probe``: one StateProbe over ``v`` (one board-host register read per
+        neuron per step, ~180 ms/step at N1575); ``auto``: the logger when it
+        fits, else the probe.
+
+        Raises:
+            ValueError: For an unknown value.
+        """
+        value = self.config.get_parameter("voltage_recorder", "auto")
+        kind = value.lower() if isinstance(value, str) else "auto"
+        if kind not in self.VOLTAGE_RECORDERS:
+            raise ValueError(
+                f"voltage_recorder must be one of {self.VOLTAGE_RECORDERS}, got {kind!r}"
+            )
+        return kind
+
+    def _spike_recorder_kind(self) -> str:
+        """Hardware spike recorder: ``"auto"``, ``"receiver"`` or ``"logger"``.
+
+        ``config.parameters["spike_recorder"]``. ``logger``: embedded-CPU
+        spike-counter loggers (<= 1,736 neurons with inputs); ``receiver``: the
+        batched ``Sparse`` → ``Receiver`` → ``StateProbe`` chain. ``auto`` tries
+        the logger, then the Receiver; ``logger`` raises instead of falling
+        back. The logger is hardware-only; the simulator always uses the
+        Receiver path.
+
+        Raises:
+            ValueError: For an unknown value.
+        """
+        value = self.config.get_parameter("spike_recorder", "auto")
+        kind = value.lower() if isinstance(value, str) else "auto"
+        if kind not in self.SPIKE_RECORDERS:
+            raise ValueError(
+                f"spike_recorder must be one of {self.SPIKE_RECORDERS}, got {kind!r}"
+            )
+        return kind
+
+    def _build_logger_spike_recorders(
+        self, with_voltage: bool = False
+    ) -> list[tuple[int, SpikeColumn]]:
+        """Record ``config.spike_output_file()`` with embedded-CPU spike loggers.
+
+        Splits the recorded neurons into groups of at most
+        :data:`~neuroml2loihi.experiments.spike_logger.COUNTERS_PER_LOGGER`, one
+        ``SpikeLogger`` (C, embedded core) + ``EventSink`` (Python) per group. A
+        single logger over every neuron reads ``neuron_process.s_out`` directly;
+        otherwise each group goes through a ``Sparse`` selector and a relay LIF
+        (one extra step, matching the Receiver path's lag).
+
+        ``with_voltage``: the first group's logger is a ``CombinedLogger`` that
+        also reads every neuron's ``v`` (sets ``self._voltage_log``).
+
+        Config parameters: ``spike_logger_flush`` (steps between flushes,
+        default sized for 2% firing per neuron-step), ``spike_logger_capacity``
+        (events per batch, <= 512), ``spike_logger_relay`` (force the relay path).
+
+        Returns:
+            ``(neuron_idx, SpikeColumn)`` entries whose recorder is a
+            :class:`~neuroml2loihi.experiments.spike_logger.LoggerGroup`.
+
+        Raises:
+            RunError: If the groups need more embedded cores than are free, or
+                ``with_voltage`` and the voltage does not fit (no recorded
+                spikes, or more than ``MAX_V_WORDS`` neurons).
+        """
+        spike_spec = self.config.spike_output_file()
+        if spike_spec is None and with_voltage:
+            raise RunError("the combined voltage logger needs a spike OutputFile to ride on")
+        if spike_spec is None:
+            logger.info("No <OutputFile id='spikes'> in LEMS config — no spike loggers created")
+            return []
+        indices = self._spike_indices()
+        if not indices:
+            if with_voltage:
+                raise RunError("the combined voltage logger needs recorded spikes to ride on")
+            logger.warning(
+                "Spike OutputFile id=%r has no column that resolves to a network "
+                "neuron — no spike loggers created",
+                spike_spec.id,
+            )
+            return []
+
+        import tempfile
+
+        import scipy.sparse as sp
+
+        from neuroml2loihi.experiments.spike_logger import (
+            MAX_CAPACITY,
+            MAX_V_WORDS,
+            LoggerGroup,
+            VoltageLog,
+            channel_packets_for_run,
+            combined_message_words,
+            default_flush_interval,
+            message_size,
+            plan_logger_groups,
+        )
+
+        num_neurons = len(self.network._node_list)
+        num_steps = int(self.config.num_steps)
+        try:
+            plan = plan_logger_groups(
+                indices,
+                num_neurons,
+                embedded_cores_in_use=1 if self._input_adapter is not None else 0,
+                force_relay=self.config.get_flag("spike_logger_relay", False),
+            )
+        except ValueError as e:
+            raise RunError(str(e)) from e
+        if with_voltage and num_neurons > MAX_V_WORDS:
+            raise RunError(
+                f"the combined voltage logger reads at most {MAX_V_WORDS} neurons, "
+                f"the network has {num_neurons}"
+            )
+        # Lava processes only once nothing can fail any more.
+        from neuroml2loihi.backends.spike_logger.processes import (
+            CombinedLogger,
+            CombinedSink,
+            EventSink,
+            SpikeLogger,
+            relay_population,
+        )
+
+        capacity = int(self.config.get_parameter("spike_logger_capacity", MAX_CAPACITY))
+        flush_param = self.config.get_parameter("spike_logger_flush", None)
+
+        self._spike_logger_dir = tempfile.mkdtemp(prefix="n2l_spike_logger_")
+        self._spike_logger_direct = plan.direct
+        entries: list[tuple[int, SpikeColumn]] = []
+        for g, group in enumerate(plan.groups):
+            width = len(group)
+            flush = int(flush_param) if flush_param is not None else default_flush_interval(
+                width, capacity
+            )
+            if plan.direct:
+                source, step_offset = self.network.neuron_process.s_out, 0
+            else:
+                selector = sp.csr_matrix(
+                    (np.ones(width, dtype=int), (np.arange(width), np.asarray(group))),
+                    shape=(width, num_neurons),
+                )
+                sparse, relay = relay_population(selector)
+                self.network.neuron_process.s_out.connect(sparse.s_in)
+                source, step_offset = relay.s_out, -1
+            if with_voltage and g == 0:
+                path = Path(self._spike_logger_dir) / f"group{g}.bits"
+                v_path = Path(self._spike_logger_dir) / "voltage.i32"
+                spike_logger = CombinedLogger(shape=(width,), n_v=num_neurons)
+                sink = CombinedSink(
+                    n_v=num_neurons, width=width, v_path=str(v_path), s_path=str(path)
+                )
+                spike_logger.ref.connect_var(self.network.neuron_process.v)
+                self._voltage_log = VoltageLog(path=v_path, n=num_neurons, sink=sink)
+                self._logger_channel_packets.append(
+                    channel_packets_for_run(
+                        num_steps, 1, combined_message_words(num_neurons, width)
+                    )
+                )
+                handle = LoggerGroup(path=path, width=width, step_offset=step_offset, bits=True)
+            else:
+                path = Path(self._spike_logger_dir) / f"group{g}.i32"
+                spike_logger = SpikeLogger(
+                    shape=(width,), capacity=capacity, flush_interval=flush, num_steps=num_steps
+                )
+                sink = EventSink(
+                    capacity=capacity, flush_interval=flush, num_steps=num_steps, path=str(path)
+                )
+                self._logger_channel_packets.append(
+                    channel_packets_for_run(num_steps, flush, message_size(capacity))
+                )
+                handle = LoggerGroup(path=path, width=width, step_offset=step_offset)
+            source.connect(spike_logger.inp)
+            spike_logger.out.connect(sink.inp)
+            self._spike_logger_groups.append(handle)
+            entries += [(idx, SpikeColumn(handle, j, width)) for j, idx in enumerate(group)]
+            logger.info(
+                "Spike logger %d: %d neurons, %s, %s",
+                g,
+                width,
+                "direct" if plan.direct else "Sparse + relay LIF",
+                f"+ every neuron's v ({num_neurons}), one message per step"
+                if with_voltage and g == 0
+                else f"flush every {flush} steps, capacity {capacity}",
+            )
+        return entries
+
+    def _spike_logger_summary(self) -> dict[str, Any]:
+        """Totals over the spike loggers, after their matrices were read."""
+        groups = self._spike_logger_groups
+        return {
+            "kind": "logger",
+            "loggers": len(groups),
+            "direct": self._spike_logger_direct,
+            "events": int(sum(g.events for g in groups)),
+            "overflow_batches": int(sum(len(g.overflow_steps) for g in groups)),
+        }
+
+    def _spike_indices(self) -> list[int]:
+        """Unique resolved neuron indices of ``config.spike_output_file()``, in column order."""
+        spec = self.config.spike_output_file()
+        if spec is None:
+            return []
+        indices: list[int] = []
+        seen: set[int] = set()
+        for _col, _name, idx in self._resolve_spec_columns(spec):
+            if idx is not None and idx not in seen:
+                seen.add(idx)
+                indices.append(idx)
+        return indices
+
+    def _build_spike_recorders(
         self,
         *,
-        num_neurons: int,
         make_recorder: Any,
-        dense_cls: Any,
         receiver_cls: Any,
-    ) -> list[tuple[int, Any]]:
-        """Build per-neuron spike recorders driven by ``config.spike_output_file()``.
+    ) -> list[tuple[int, SpikeColumn]]:
+        """Build the batched spike recorder for ``config.spike_output_file()``.
 
-        For each unique resolved neuron index, creates a ``Dense`` (1-hot row) →
-        ``Receiver`` chain on ``neuron_process.s_out`` and attaches a recorder
-        (Monitor for sim, StateProbe for hardware) via ``make_recorder``.
+        For the k recorded neurons, builds one ``Sparse`` selector (``k x N``,
+        a single 1 per row: row j takes neuron ``indices[j]``) on
+        ``neuron_process.s_out``, feeding one ``Receiver(shape=(k,))`` with one
+        recorder over its payload. This stores k synapses and uses a single
+        Receiver, instead of one ``Dense(N x N)`` → ``Receiver(N)`` chain per
+        neuron that each took a neurocore of its own on Loihi 2.
+
+        The chain adds a one-step recorder lag (the synapse, then the
+        Receiver): a spike on update n is recorded at step n + 1.
 
         Args:
-            num_neurons: Total neuron count (Dense weight-matrix dim).
             make_recorder: Callable ``(receiver) -> recorder`` that builds the
-                backend-appropriate recorder over ``receiver.payload``.
-            dense_cls: Lava ``Dense`` class.
+                backend-appropriate recorder (Monitor on sim, StateProbe on hw)
+                over ``receiver.payload``.
             receiver_cls: Lava ``Receiver`` class.
 
         Returns:
-            List of ``(neuron_idx, recorder)`` tuples in spike OutputFile column
-            order. Empty list if no spike OutputFile is configured or if no
-            column resolves to a network neuron.
+            ``(neuron_idx, SpikeColumn)`` entries in spike OutputFile column
+            order, all sharing one recorder. Empty if no spike OutputFile is
+            configured or no column resolves to a network neuron.
         """
         spike_spec = self.config.spike_output_file()
         if spike_spec is None:
@@ -749,35 +1167,37 @@ class Experiment:
                 "No <OutputFile id='spikes'> in LEMS config — no spike recorders created"
             )
             return []
-
-        recorders: list[tuple[int, Any]] = []
-        seen_indices: set[int] = set()
-        for _col, name, idx in self._resolve_spec_columns(spike_spec):
-            if idx is None:
-                continue
-            if idx in seen_indices:
-                continue
-            seen_indices.add(idx)
-
-            receiver = receiver_cls(shape=(num_neurons,))
-            weights = np.zeros((num_neurons, num_neurons), dtype=np.int32)
-            weights[idx][idx] = 1
-            recv_dense = dense_cls(weights=weights)
-            recv_dense.a_out.connect(receiver.a_in)
-            self.network.neuron_process.s_out.connect(recv_dense.s_in)
-
-            recorder = make_recorder(receiver)
-            recorders.append((idx, recorder))
-            logger.debug(
-                "Created spike recorder for neuron %r (idx=%d)", name, idx
+        indices = self._spike_indices()
+        if not indices:
+            logger.warning(
+                "Spike OutputFile id=%r has no column that resolves to a network "
+                "neuron — no spike recorders created",
+                spike_spec.id,
             )
+            return []
+
+        import scipy.sparse as sp
+        from lava.proc.sparse.process import Sparse
+
+        num_neurons = len(self.network._node_list)
+        width = len(indices)
+        selector = sp.csr_matrix(
+            (np.ones(width, dtype=int), (np.arange(width), np.asarray(indices))),
+            shape=(width, num_neurons),
+        )
+        synapse = Sparse(weights=selector)
+        receiver = receiver_cls(shape=(width,))
+        self.network.neuron_process.s_out.connect(synapse.s_in)
+        synapse.a_out.connect(receiver.a_in)
+        recorder = make_recorder(receiver)
 
         logger.info(
-            "Spike recorder setup complete: %d recorders for OutputFile id=%r",
-            len(recorders),
+            "Spike recorder setup complete: 1 batched recorder for %d neurons "
+            "(OutputFile id=%r)",
+            width,
             spike_spec.id,
         )
-        return recorders
+        return [(idx, SpikeColumn(recorder, j, width)) for j, idx in enumerate(indices)]
 
     def _collect_results(
         self, spike_recorder: Any, voltage_recorder: Any
@@ -798,15 +1218,27 @@ class Experiment:
         metadata = {
             "timestamp": datetime.now().isoformat(),
             "backend": type(self.backend).__name__,
+            "mapping_mode": (
+                self.network.mode if isinstance(getattr(self.network, "mode", None), str) else None
+            ),
+            # Replayed spike files: path + sha256 + quantization stats
+            "input_files": (
+                list(self.network.input_files)
+                if isinstance(getattr(self.network, "input_files", None), list)
+                else []
+            ),
             "config": self.config.to_dict(),
+            # Row r of every output is at t = (r + 1) * dt.
+            "time_convention": TIME_CONVENTION,
             "network_info": {
                 "num_nodes": (
                     self.network.graph.number_of_nodes()
                     if isinstance(self.network.graph, nx.DiGraph)
                     else 0
                 ),
+                # Connections, whether stored as projection tables or edges.
                 "num_edges": (
-                    self.network.graph.number_of_edges()
+                    connection_count(self.network.graph)
                     if isinstance(self.network.graph, nx.DiGraph)
                     else 0
                 ),
@@ -821,6 +1253,8 @@ class Experiment:
         spikes = self._extract_spike_data(spike_recorder)
 
         # Extract voltage data
+        if self._voltage_log is not None:
+            self._voltage_log.read_counters()  # sink Vars: only while the runtime is up
         states = self._extract_voltage_data(voltage_recorder)
 
         results = {
@@ -828,6 +1262,34 @@ class Experiment:
             "spikes": spikes,
             "states": states,
         }
+        if self._spike_logger_groups:  # embedded-CPU spike logger
+            results["spike_recorder"] = self._spike_logger_summary()
+            logger.info("Spike logger summary: %s", results["spike_recorder"])
+        elif self._spike_recorder_used == "receiver":
+            results["spike_recorder"] = {"kind": "receiver"}
+        if self._voltage_log is not None:
+            results["voltage_recorder"] = {
+                "kind": "logger",
+                "steps_received": self._voltage_log.steps_received,
+                "seq_errors": self._voltage_log.seq_errors,
+            }
+            logger.info("Voltage logger summary: %s", results["voltage_recorder"])
+        elif self._voltage_recorder_used == "probe":
+            results["voltage_recorder"] = {"kind": "probe"}
+
+        execution_time: dict[str, Any] | None = None
+        if self._time_logger is not None:
+            try:
+                execution_time = self._execution_time_summary(self._time_logger)
+                results["execution_time"] = execution_time
+                logger.info(
+                    "On-chip execution time: %.6g s over %d steps (%.4g steps/s)",
+                    execution_time["total_s"],
+                    execution_time["steps"],
+                    execution_time["steps_per_s"] or float("nan"),
+                )
+            except Exception as e:  # profiler data missing: keep the run's results
+                logger.warning("Execution-time probe gave no data: %s", e)
 
         # Collect power data if power logger is active (hardware only)
         if self._power_logger is not None:
@@ -837,12 +1299,17 @@ class Experiment:
                 logger.info(
                     f"Collected power data for metrics: {list(power_data.keys())}"
                 )
-                energy = self._compute_energy(power_data)
+                energy = self._compute_energy(
+                    power_data,
+                    execution_time_s=(execution_time or {}).get("total_s"),
+                )
                 if energy:
+                    energy.update(self._chip_counts(self._power_logger))
                     results["energy"] = energy
                     logger.info(
-                        "Computed energy over %.6f s: %s",
+                        "Computed energy over %.6f s (%s): %s",
                         energy.get("duration_s", float("nan")),
+                        energy.get("duration_source"),
                         {k: v for k, v in energy.items() if k.endswith("_j")},
                     )
 
@@ -912,68 +1379,160 @@ class Experiment:
             self.power_metrics, self._power_logger, "power"
         )
 
-    #: Loihi2Power emits ``time_stamp`` in microseconds; convert to seconds
-    #: before integrating so energies come out in joules.
-    POWER_TIMESTAMP_TO_SECONDS: float = 1e-6
+    #: Execution-time probe bins: lava's default buffer. Each bin averages
+    #: ``ceil(num_steps / bins)`` steps, so the whole run is covered.
+    EXECUTION_TIME_BINS: int = 128
 
-    def _compute_energy(self, power_data: dict[str, Any]) -> dict[str, float]:
-        """Integrate each ``*_power`` series against ``time_stamp`` to get energy.
+    @classmethod
+    def _execution_time_probe_args(cls, num_steps: int) -> dict[str, int]:
+        """``Loihi2ExecutionTime`` arguments covering steps ``1 .. num_steps``."""
+        bins = cls.EXECUTION_TIME_BINS
+        return {
+            "t_start": 1,
+            "t_end": int(num_steps),
+            "buffer_size": bins,
+            "bin_size": max(1, -(-int(num_steps) // bins)),
+        }
 
-        Uses the trapezoidal rule (``np.trapezoid``/``np.trapz``) so unevenly-spaced samples
-        from the Loihi2 profiler are handled correctly. ``time_stamp`` from
-        the profiler is in microseconds and is rescaled to seconds via
-        ``POWER_TIMESTAMP_TO_SECONDS`` before integration; ``*_power`` is
-        in watts, so the integral has units of joules.
+    @staticmethod
+    def _execution_time_summary(probe: Any) -> dict[str, Any]:
+        """Totals of lava's ``Loihi2ExecutionTime`` probe.
 
-        For each power metric ``X_power`` in ``power_data``, emits
-        ``X_energy_j`` (integral) and ``X_mean_w`` (time-weighted mean
-        ``= energy / duration``). Also emits ``duration_s``, the span of
-        the timestamp axis. Returns an empty dict if no integration is
-        possible (missing/short ``time_stamp``, no ``*_power`` metrics).
+        The probe reports per-step times in microseconds, one value per step,
+        with steps in the same bin sharing their bin's mean. The window runs
+        from the start of step 1 to the end of the last step: neurocore
+        compute, barrier sync and embedded-CPU code inside a step, including an
+        injector waiting for host input. Compile, load, channel pre-fill and
+        readback are outside it.
 
-        Args:
-            power_data: Dict from ``_collect_power_data`` — must include a
-                ``time_stamp`` array and at least one ``*_power`` array of
-                matching length to produce any output.
+        Only ``total_s`` is solid: in practice nearly all of the time shows as
+        spiking, so the per-phase split is not meaningful.
 
         Returns:
-            Dict of scalar energy/mean-power values, JSON-serialisable.
+            ``steps``, ``total_s``, ``steps_per_s``, ``mean_us_per_step``, the
+            seconds of each phase (``<phase>_s``), ``bin_size`` and the
+            per-step time (us) of each bin, ``us_per_step_by_bin``.
         """
+        phases = {
+            "spiking": probe.spiking_time_per_step,
+            "management": probe.management_time_per_step,
+            "host": probe.host_time_per_step,
+            "learning": probe.learning_time_per_step,
+            "pre_learning_mgmt": probe.pre_lrn_time_per_step,
+        }
+        total = np.asarray(probe.execution_time_per_step, dtype=float).reshape(-1)
+        steps = int(total.size)
+        total_s = float(total.sum()) * 1e-6
+        out: dict[str, Any] = {
+            "steps": steps,
+            "total_s": total_s,
+            "steps_per_s": steps / total_s if total_s > 0 else None,
+            "mean_us_per_step": float(total.mean()) if steps else None,
+        }
+        for name, v in phases.items():
+            out[f"{name}_s"] = float(np.asarray(v, dtype=float).sum()) * 1e-6
+        bin_size = max(1, int(probe.bin_size))
+        out["bin_size"] = bin_size
+        out["us_per_step_by_bin"] = [float(x) for x in total[::bin_size]]
+        return out
+
+    @staticmethod
+    def _chip_counts(power_logger: Any) -> dict[str, int]:
+        """``num_alloc_chips`` / ``num_available_chips`` from ``Loihi2Power``, when it has them."""
+        counts: dict[str, int] = {}
+        for name in ("num_alloc_chips", "num_available_chips"):
+            try:
+                counts[name] = int(np.asarray(getattr(power_logger, name)).reshape(-1)[0])
+            except Exception:  # noqa: BLE001 - optional metadata
+                logger.debug("Power profiler has no %s", name)
+        return counts
+
+    #: ``Loihi2Power.time_stamp`` is in **milliseconds**: the power snip stamps
+    #: samples in microseconds and lava's reader divides every field by 1000
+    #: (meant for mW -> W), so the stamps arrive as ms.
+    POWER_TIMESTAMP_TO_SECONDS: float = 1e-3
+
+    def _compute_energy(
+        self, power_data: dict[str, Any], execution_time_s: float | None = None
+    ) -> dict[str, Any]:
+        """Energy per power rail: mean power x run time.
+
+        Mean power: each ``X_power`` series averaged over the power samples,
+        weighted by their spacing (trapezoid over ``time_stamp``; the stamps'
+        unit cancels), or a plain mean when the stamps cannot be used. Scalar
+        ``static_*_power`` metrics are their own mean.
+
+        Run time (``duration_s``): the on-chip execution time when the
+        execution-time probe ran (``duration_source = "execution_time"``),
+        as lava's ``Loihi2Profiler.energy`` does; otherwise the span of the
+        power samples, ``time_stamp`` in ms (``"power_time_stamp"``). The
+        sample span covers roughly the same window but is not run time.
+
+        Emits ``X_mean_w`` and ``X_energy_j = X_mean_w * duration_s`` per rail,
+        and ``power_window_s``, the span of the power samples, when known.
+
+        Args:
+            power_data: Dict from ``_collect_power_data``.
+            execution_time_s: On-chip execution time of the run, in seconds.
+
+        Returns:
+            JSON-serialisable scalars; empty if there is no rail or no run time.
+        """
+        t: np.ndarray | None = None
         ts = power_data.get("time_stamp")
-        if not isinstance(ts, list) or len(ts) < 2:
-            logger.debug("Skipping energy calc: time_stamp missing or too short")
-            return {}
-        try:
-            t = np.asarray(ts, dtype=float) * self.POWER_TIMESTAMP_TO_SECONDS
-        except (TypeError, ValueError):
-            logger.warning("Skipping energy calc: time_stamp not numeric")
-            return {}
-        duration = float(t[-1] - t[0])
-        if duration <= 0:
-            logger.warning("Skipping energy calc: non-positive duration %.6g", duration)
+        if isinstance(ts, list) and len(ts) >= 2:
+            try:
+                t = np.asarray(ts, dtype=float) * self.POWER_TIMESTAMP_TO_SECONDS
+            except (TypeError, ValueError):
+                logger.warning("Power time_stamp is not numeric; using plain means")
+        window = float(t[-1] - t[0]) if t is not None else None
+        if window is not None and window <= 0:
+            logger.warning("Power time_stamp span is %.6g s; using plain means", window)
+            t, window = None, None
+
+        if execution_time_s is not None and execution_time_s > 0:
+            duration, source = float(execution_time_s), "execution_time"
+        elif window is not None:
+            duration, source = window, "power_time_stamp"
+        else:
+            logger.debug("Skipping energy calc: no execution time and no usable time_stamp")
             return {}
 
-        energy: dict[str, float] = {"duration_s": duration}
+        means: dict[str, float] = {}
         for metric, value in power_data.items():
-            if not metric.endswith("_power") or not isinstance(value, list):
+            if not metric.endswith("_power"):
                 continue
-            if len(value) != len(t):
-                logger.warning(
-                    "Skipping energy for '%s': length %d != time_stamp length %d",
-                    metric,
-                    len(value),
-                    len(t),
-                )
+            base = metric[: -len("_power")]
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                means[base] = float(value)  # static power: one value
+                continue
+            if not isinstance(value, list) or not value:
                 continue
             try:
                 p = np.asarray(value, dtype=float)
             except (TypeError, ValueError):
                 logger.warning("Skipping energy for '%s': non-numeric samples", metric)
                 continue
-            joules = float(_trapezoid(p, t))
-            base = metric[: -len("_power")]
-            energy[f"{base}_energy_j"] = joules
-            energy[f"{base}_mean_w"] = joules / duration
+            if t is not None and len(p) == len(t):
+                means[base] = float(_trapezoid(p, t)) / window
+            elif t is not None:
+                logger.warning(
+                    "Skipping energy for '%s': length %d != time_stamp length %d",
+                    metric,
+                    len(p),
+                    len(t),
+                )
+            else:
+                means[base] = float(p.mean())
+        if not means:
+            return {}
+
+        energy: dict[str, Any] = {"duration_s": duration, "duration_source": source}
+        if window is not None:
+            energy["power_window_s"] = window
+        for base, mean_w in means.items():
+            energy[f"{base}_energy_j"] = mean_w * duration
+            energy[f"{base}_mean_w"] = mean_w
         return energy
 
     def _collect_memory_data(self) -> dict[str, Any]:
@@ -1030,15 +1589,15 @@ class Experiment:
         return summary
 
     def _extract_spike_data(self, spike_recorder: Any) -> dict[str, Any]:
-        """Extract spike data from a per-neuron recorder list.
+        """Extract spike data from the batched spike recorder.
 
-        Both backends now expose spike data as a list of ``(neuron_idx, recorder)``
-        tuples — hardware uses ``StateProbe`` (read via ``.time_series``) and
-        the simulator uses ``Monitor`` (read via ``.get_data()``). This method
-        dispatches on the recorder's available attribute.
+        Both backends expose spike data as a list of ``(neuron_idx, SpikeColumn)``
+        entries over one shared recorder — a ``StateProbe`` on hardware (read via
+        ``.time_series``) or a ``Monitor`` on the simulator (read via
+        ``.get_data()``). See :meth:`_batched_spike_matrix`.
 
         Args:
-            spike_recorder: List of ``(neuron_idx, recorder)`` tuples.
+            spike_recorder: List of ``(neuron_idx, SpikeColumn)`` entries.
 
         Returns:
             Dictionary with ``neuron_ids`` and ``timestamps`` lists.
@@ -1053,17 +1612,20 @@ class Experiment:
 
             neuron_ids: list[int] = []
             timestamps: list[float] = []
-            for neuron_idx, recorder in spike_recorder:
-                spike_train = self._read_spike_recorder_payload(recorder)
-                if spike_train is None or spike_train.size == 0:
+            for neuron_idx, column in spike_recorder:
+                spike_train = self._spike_train_for_neuron(column)
+                if spike_train.size == 0:
                     continue
-                spike_times = np.where(spike_train.flatten() > 0)[0]
+                # The recorder chain lags one step (see _build_spike_recorders),
+                # so index t holds the spike of update t, at time t * dt: already
+                # on the end-of-step convention (TIME_CONVENTION).
+                spike_times = np.where(spike_train > 0)[0]
                 for t in spike_times:
                     neuron_ids.append(int(neuron_idx))
                     timestamps.append(float(t * self.config.timestep))
 
             logger.debug(
-                "Collected %d spike events from %d per-neuron recorders",
+                "Collected %d spike events from %d recorded neurons",
                 len(neuron_ids),
                 len(spike_recorder),
             )
@@ -1073,31 +1635,68 @@ class Experiment:
             logger.warning(f"Failed to collect spike data: {e}")
             return {"neuron_ids": [], "timestamps": []}
 
-    @staticmethod
-    def _read_spike_recorder_payload(recorder: Any) -> np.ndarray | None:
-        """Return a flat 1D numpy array of recorded values for one neuron.
+    def _spike_train_for_neuron(self, column: SpikeColumn) -> np.ndarray:
+        """Return one recorded neuron's per-step spike train (``(num_steps,)``)."""
+        return self._batched_spike_matrix(column)[:, column.column]
 
-        Dispatches on the recorder type:
-        - StateProbe (hardware): ``recorder.time_series`` is an ndarray.
-        - Monitor (simulator): ``recorder.get_data()`` returns a nested dict
-          ``{process_name: {var_name: ndarray}}``; we take the first array.
+    def _batched_spike_matrix(self, column: SpikeColumn) -> np.ndarray:
+        """``(num_steps, width)`` payload of a batched recorder, read once and cached.
+
+        - Simulator ``Monitor``: time-major, ``(num_steps, width)``.
+        - Hardware ``StateProbe``: compartment-major — one probe per Receiver
+          compartment, concatenated in column order — so a flat array (or a 2-D
+          ``(width, num_steps)`` one) is read as ``(width, num_steps)`` and
+          transposed. Confirmed on the board for a single-core Receiver.
+
+        Raises:
+            RunError: If the payload does not hold ``num_steps x width`` values.
         """
-        if hasattr(recorder, "time_series"):
-            # StateProbe.time_series is an ndarray; reshape on it returns a
-            # flat 1D view. Calling reshape directly preserves compatibility
-            # with mocked StateProbe instances in tests.
-            return recorder.time_series.reshape(-1)
-        if hasattr(recorder, "get_data"):
-            data = recorder.get_data()
-            if isinstance(data, dict):
-                for proc_value in data.values():
-                    if isinstance(proc_value, dict):
-                        for arr in proc_value.values():
-                            return np.asarray(arr).reshape(-1)
-                    else:
-                        return np.asarray(proc_value).reshape(-1)
-            elif isinstance(data, np.ndarray):
-                return data.reshape(-1)
+        key = id(column.recorder)
+        cached = self._spike_matrix_cache.get(key)
+        if cached is not None:
+            return cached
+        width = column.width
+        num_steps = int(self.config.num_steps)
+        if isinstance(column.recorder, LoggerGroup):  # embedded-CPU spike logger
+            matrix = column.recorder.matrix(num_steps)
+            self._spike_matrix_cache[key] = matrix
+            return matrix
+        hardware = hasattr(column.recorder, "time_series")
+        if hardware:
+            raw = column.recorder.time_series
+        else:
+            raw = self._read_monitor_payload(column.recorder)
+        arr = np.asarray(raw) if raw is not None else np.empty(0)
+        if arr.size != width * num_steps:
+            raise RunError(
+                f"Batched spike recorder returned shape {arr.shape}; expected "
+                f"{num_steps} steps x {width} neurons"
+            )
+        if hardware:
+            matrix = arr.reshape(width, num_steps).T
+        else:
+            matrix = arr.reshape(num_steps, width)
+        self._spike_matrix_cache[key] = matrix
+        return matrix
+
+    @staticmethod
+    def _read_monitor_payload(monitor: Any) -> np.ndarray | None:
+        """Return a simulator ``Monitor``'s recorded array, unflattened.
+
+        ``Monitor.get_data()`` returns a nested dict
+        ``{process_name: {var_name: ndarray}}`` (or a bare array); the first
+        array is returned, or ``None`` if there is none.
+        """
+        data = monitor.get_data()
+        if isinstance(data, dict):
+            for proc_value in data.values():
+                if isinstance(proc_value, dict):
+                    for arr in proc_value.values():
+                        return np.asarray(arr)
+                else:
+                    return np.asarray(proc_value)
+        elif isinstance(data, np.ndarray):
+            return data
         return None
 
     def _extract_voltage_data(self, voltage_recorder: Any) -> dict[str, Any]:
@@ -1115,6 +1714,8 @@ class Experiment:
         Returns:
             Dictionary with voltage and current traces.
         """
+        if voltage_recorder is None:  # record_voltage = false (simulator)
+            return {"voltage": [], "current": []}
         try:
             # Hardware backend: voltage recorder is a StateProbe list.
             if isinstance(voltage_recorder, list):
@@ -1123,6 +1724,23 @@ class Experiment:
                     return {"voltage": [], "current": []}
 
                 probe = voltage_recorder[0]
+                if isinstance(probe, VoltageLog):  # combined embedded-CPU logger: (steps, n)
+                    v = probe.matrix()
+                    num_steps = int(self.config.num_steps)
+                    if len(v) != num_steps:
+                        logger.warning(
+                            "Voltage logger returned %d of %d steps", len(v), num_steps
+                        )
+                    # Same register values as the StateProbe, so the same 2^6
+                    # scaling. float32 is exact: registers are <= 24 bits.
+                    voltage = np.ascontiguousarray(v.T.astype(np.float32) / 2**6)
+                    logger.info(
+                        "Voltage logger: [%d][%d], min=%.4g max=%.4g",
+                        *voltage.shape,
+                        float(voltage.min()) if voltage.size else 0.0,
+                        float(voltage.max()) if voltage.size else 0.0,
+                    )
+                    return {"voltage": voltage, "current": []}
                 probe_data = np.squeeze(np.asarray(probe.time_series))
                 if probe_data.size == 0:
                     return {"voltage": [], "current": []}
@@ -1265,6 +1883,16 @@ class Experiment:
             with open(metadata_path, "w") as f:
                 json.dump(self._results["metadata"], f, indent=2)
 
+            # Save how every NML component became Lava state
+            mapping_record = getattr(self.network, "mapping_record", None)
+            if isinstance(mapping_record, dict) and mapping_record:
+                with open(self.output_dir / "mapping.json", "w") as f:
+                    json.dump(mapping_record, f, indent=2)
+            quantization = getattr(self.network, "quantization", None)
+            if isinstance(quantization, dict) and quantization:
+                with open(self.output_dir / "quantization.json", "w") as f:
+                    json.dump(quantization, f, indent=2)
+
             # Save spikes
             spikes_path = self.output_dir / "spikes.json"
             with open(spikes_path, "w") as f:
@@ -1273,12 +1901,12 @@ class Experiment:
             # Save states
             states_path = self.output_dir / "states.json"
             with open(states_path, "w") as f:
-                json.dump(self._results["states"], f, indent=2)
+                dump_json(self._results["states"], f)
 
             # Save full results
             results_path = self.output_dir / "results.json"
             with open(results_path, "w") as f:
-                json.dump(self._results, f, indent=2)
+                dump_json(self._results, f)
 
             # Generate .dat files if configured
             self._generate_dat_files(self.output_dir)
@@ -1293,6 +1921,11 @@ class Experiment:
                 energy_path = self.output_dir / "energy.json"
                 with open(energy_path, "w") as f:
                     json.dump(self._results["energy"], f, indent=2)
+
+            # On-chip execution time: run time of the energy above.
+            if self._results.get("execution_time"):
+                with open(self.output_dir / "execution_time.json", "w") as f:
+                    json.dump(self._results["execution_time"], f, indent=2)
 
             # Generate memory .dat file if memory data was collected
             if self._results.get("memory"):
@@ -1315,7 +1948,7 @@ class Experiment:
 
         The OutputFile with ``id == "spikes"`` is written as a binary spike
         train (one column per OutputColumn, in spec order) sourced from the
-        per-neuron spike recorders. All other OutputFiles are voltage column
+        batched spike recorder. All other OutputFiles are voltage column
         specs: their .dat files contain columns sliced from the always-full
         voltage recording, in the order the columns appear in the spec.
 
@@ -1366,10 +1999,16 @@ class Experiment:
         dat_file_path = output_dir / spec.file_name
 
         voltage_data = self._results.get("states", {}).get("voltage", [])
-        if not voltage_data:
-            logger.warning(
-                "No voltage data available for .dat file '%s'", dat_file_path.name
-            )
+        if len(voltage_data) == 0:
+            if not self.config.get_flag("record_voltage", True):
+                logger.info(
+                    "Skipping voltage .dat file '%s': record_voltage = false",
+                    dat_file_path.name,
+                )
+            else:
+                logger.warning(
+                    "No voltage data available for .dat file '%s'", dat_file_path.name
+                )
             return
 
         # Normalize voltage data orientation to [neuron_idx][timestep]
@@ -1488,7 +2127,7 @@ class Experiment:
         One column per OutputColumn (spec order); each cell is 1 if the neuron
         spiked at that timestep, 0 otherwise. Spike data is sourced from
         ``_results["spikes"]`` (which is populated by ``_extract_spike_data``
-        from the per-neuron spike recorders).
+        from the batched spike recorder).
         """
         spike_file_path = output_dir / spec.file_name
 
@@ -1504,9 +2143,9 @@ class Experiment:
 
         for neuron_id, timestamp in zip(neuron_ids, timestamps, strict=False):
             if neuron_id in spike_matrix:
-                timestep = int(timestamp / self.config.timestep)
-                if 0 <= timestep < num_steps:
-                    spike_matrix[neuron_id][timestep] = 1
+                row = sample_row(timestamp, self.config.timestep)
+                if 0 <= row < num_steps:
+                    spike_matrix[neuron_id][row] = 1
 
         column_data: list[list[int]] = []
         for col, neuron_name, neuron_idx in resolved:
@@ -1535,14 +2174,12 @@ class Experiment:
         """
         with open(file_path, "w") as f:
             for timestep in range(num_steps):
-                time_value = timestep * self.config.timestep
+                # Row r is the state after update r + 1 (TIME_CONVENTION).
+                time_value = sample_time(timestep, self.config.timestep)
 
                 # Format time in scientific notation (E format) with higher
                 # precision to preserve timestep fidelity in exported .dat files.
-                if time_value == 0.0:
-                    time_str = "0.0"
-                else:
-                    time_str = f"{time_value:.6E}"
+                time_str = f"{time_value:.6E}"
 
                 # Get values for this timestep from each column
                 values = [time_str]
@@ -1683,6 +2320,7 @@ class Experiment:
                 power_data,
                 [
                     "# Power measurements from Loihi2 hardware profiler",
+                    "# time_stamp in ms (Loihi2Power divides the us stamps by 1000); power in W",
                     "# Columns: " + "\t".join(power_data.keys()),
                 ],
                 prepend_index=False,

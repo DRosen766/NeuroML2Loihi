@@ -17,12 +17,17 @@ from neuroml2loihi.experiments import Experiment
 from neuroml2loihi.ir import Configuration
 from neuroml2loihi.networks import Network
 
+# These suites use attribute-less components, which only the static
+# (v1) mappings accept; derived assembly is covered elsewhere.
+pytestmark = pytest.mark.usefixtures("legacy_mappings")
+
 
 class TestExperimentParseTime:
     """Tests for Experiment._parse_time() method."""
 
-    def setup_method(self):
-        """Set up test fixtures."""
+    @pytest.fixture(autouse=True)
+    def _setup(self, legacy_mappings):
+        """Set up test fixtures (after the legacy mappings are registered)."""
         # Create minimal network for experiment
         graph = nx.DiGraph()
         graph.graph["components"] = {
@@ -147,8 +152,9 @@ class TestExperimentCreateInputProcesses:
         result = experiment._create_input_processes()
 
         assert result is not None
-        assert "neuron_0" in result
-        spike_times = result["neuron_0"]
+        # One row per input, in input order (no longer keyed by target)
+        assert len(result) == 1
+        spike_times = result[0]
         # Delay is 10ms = 10 steps, duration is 5ms = 5 steps
         assert len(spike_times) == 5
         assert spike_times[0] == 10
@@ -254,162 +260,110 @@ class TestExperimentCreateInputProcesses:
         assert result is None
 
 
+def _spike_output_file(*names):
+    """A spike OutputFileSpec recording ``names`` (in that column order)."""
+    from neuroml2loihi.ir.config import OutputFileSpec
+
+    return OutputFileSpec(
+        id="spikes",
+        file_name="t.spikes",
+        columns=[{"id": n, "quantity": f"{n}/v"} for n in names],
+    )
+
+
+def _recording_experiment(backend_cls, num_neurons, spike_columns, simulation_time=0.1):
+    """Experiment over ``num_neurons`` attribute-less cells recording ``spike_columns``."""
+    graph = nx.DiGraph()
+    graph.graph["components"] = {"lif_cell": {"type": "iafCell", "attributes": {}}}
+    for i in range(num_neurons):
+        graph.add_node(f"neuron_{i}", component="lif_cell")
+    output_files = [_spike_output_file(*spike_columns)] if spike_columns is not None else []
+    config = Configuration(
+        simulation_time=simulation_time, timestep=0.001, output_files=output_files
+    )
+    network = Network(graph=graph, config=config)
+    return Experiment(network=network, backend=backend_cls(config), config=config)
+
+
+def _requires_lava_loihi():
+    pytest.importorskip(
+        "lava.utils.loihi2_state_probes",
+        reason="StateProbe needs lava-loihi",
+    )
+
+
 class TestExperimentSetupRecording:
-    """Tests for Experiment._setup_recording() method."""
+    """Tests for the batched spike recorder setup."""
 
-    def test_setup_recording_simulator_creates_monitors(self):
-        """Test _setup_recording creates monitors for simulator backend."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
+    def test_simulator_builds_one_batched_recorder(self):
+        """All recorded neurons share one Monitor; columns follow OutputFile order."""
+        from lava.proc.monitor.process import Monitor
 
-        config = Configuration(simulation_time=0.1, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = SimulatorBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
+        from neuroml2loihi.experiments.experiment import SpikeColumn
 
-        spike_recorder, voltage_recorder = experiment._setup_recording()
+        experiment = _recording_experiment(
+            SimulatorBackend, 4, ["neuron_3", "neuron_1", "neuron_3"]
+        )
+        idx = experiment.network._node_to_idx
 
-        # Verify monitors were created
-        assert spike_recorder is not None
-        assert voltage_recorder is not None
+        spike_recorders, voltage_monitor = experiment._setup_recording()
 
-    def test_setup_recording_hardware_creates_receivers(self):
-        """Test _setup_recording creates probe lists for hardware backend."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
-        graph.add_node("neuron_1", component="lif_cell")
+        assert [i for i, _ in spike_recorders] == [idx["neuron_3"], idx["neuron_1"]]
+        columns = [c for _, c in spike_recorders]
+        assert all(isinstance(c, SpikeColumn) for c in columns)
+        assert [(c.column, c.width) for c in columns] == [(0, 2), (1, 2)]
+        assert columns[0].recorder is columns[1].recorder
+        assert isinstance(columns[0].recorder, Monitor)
+        assert isinstance(voltage_monitor, Monitor)
 
-        config = Configuration(simulation_time=0.1, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = HardwareBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
+    def test_selector_routes_each_neuron_to_its_column(self):
+        """The Sparse selector is k x N with row j <- neuron indices[j]."""
+        from lava.proc.sparse.process import Sparse
+
+        experiment = _recording_experiment(SimulatorBackend, 4, ["neuron_2", "neuron_0"])
+        idx = experiment.network._node_to_idx
+
+        experiment._setup_recording()
+
+        synapses = [
+            port.process
+            for port in experiment.network.neuron_process.s_out.out_connections
+            if isinstance(port.process, Sparse)
+        ]
+        assert len(synapses) == 1
+        selector = synapses[0].weights.init.toarray()
+        expected = np.zeros((2, 4))
+        expected[0, idx["neuron_2"]] = 1
+        expected[1, idx["neuron_0"]] = 1
+        np.testing.assert_array_equal(selector, expected)
+
+    def test_no_spike_output_file_creates_no_recorders(self):
+        experiment = _recording_experiment(SimulatorBackend, 2, None)
+        spike_recorders, _ = experiment._setup_recording()
+        assert spike_recorders == []
+
+    def test_unresolved_columns_create_no_recorders(self):
+        experiment = _recording_experiment(SimulatorBackend, 2, ["missing"])
+        spike_recorders, _ = experiment._setup_recording()
+        assert spike_recorders == []
+
+    def test_hardware_builds_one_shared_state_probe(self):
+        """Hardware: one StateProbe shared by every entry, passed to callbacks once."""
+        _requires_lava_loihi()
+        from lava.utils.loihi2_state_probes import StateProbe
+
+        from neuroml2loihi.experiments.experiment import spike_probe_objects
+
+        experiment = _recording_experiment(HardwareBackend, 4, ["neuron_1", "neuron_3"])
+        idx = experiment.network._node_to_idx
 
         spike_probes, voltage_probes = experiment._setup_recording()
 
-        # Verify probe lists were created
-        assert spike_probes is not None
-        assert voltage_probes is not None
-        # Hardware backend should create one probe per neuron
-        assert isinstance(spike_probes, list)
-        assert len(spike_probes) == 2  # 2 neurons
-        # Each probe should be a tuple (neuron_idx, StateProbe)
-        assert isinstance(spike_probes[0], tuple)
-        assert len(spike_probes[0]) == 2
-
-    def test_setup_simulator_recording_creates_monitors(self):
-        """Test _setup_simulator_recording creates Monitor processes."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
-
-        config = Configuration(simulation_time=0.1, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = SimulatorBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
-
-        spike_monitor, voltage_monitor = experiment._setup_simulator_recording()
-
-        # Verify monitors were created
-        assert spike_monitor is not None
-        assert voltage_monitor is not None
-        # Check they are Monitor instances
-        from lava.proc.monitor.process import Monitor
-
-        assert isinstance(spike_monitor, Monitor)
-        assert isinstance(voltage_monitor, Monitor)
-
-    def test_setup_hardware_recording_creates_probes(self):
-        """Test _setup_hardware_recording creates StateProbe list with Dense connections."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
-        graph.add_node("neuron_1", component="lif_cell")
-
-        config = Configuration(simulation_time=0.1, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = HardwareBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
-
-        spike_probes, voltage_probes = experiment._setup_hardware_recording()
-
-        # Verify probe lists were created
-        assert spike_probes is not None
-        assert voltage_probes is not None
-        # Check that spike_probes is a list of tuples
-        assert isinstance(spike_probes, list)
-        assert len(spike_probes) == 2  # One probe per neuron
-        # Each element should be (neuron_idx, StateProbe)
-        from lava.magma.core.model.spike_probe import StateProbe
-
-        for neuron_idx, probe in spike_probes:
-            assert isinstance(neuron_idx, int)
-            assert isinstance(probe, StateProbe)
-        # Voltage probes should be empty list for hardware
+        assert [i for i, _ in spike_probes] == [idx["neuron_1"], idx["neuron_3"]]
+        probes = spike_probe_objects(spike_probes)
+        assert len(probes) == 1
+        assert isinstance(probes[0], StateProbe)
         assert isinstance(voltage_probes, list)
-        assert len(voltage_probes) == 0
-
-    def test_setup_hardware_recording_with_specific_neurons(self):
-        """Test _setup_hardware_recording only records specified neurons."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        # Add 4 neurons
-        graph.add_node("neuron_0", component="lif_cell")
-        graph.add_node("neuron_1", component="lif_cell")
-        graph.add_node("neuron_2", component="lif_cell")
-        graph.add_node("neuron_3", component="lif_cell")
-
-        # Only record from neuron_1 and neuron_3
-        config = Configuration(
-            simulation_time=0.1, timestep=0.001, output_neurons=["neuron_1", "neuron_3"]
-        )
-        network = Network(graph=graph, config=config)
-        backend = HardwareBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
-
-        spike_probes, voltage_probes = experiment._setup_hardware_recording()
-
-        # Verify only 2 probes were created (not 4)
-        assert len(spike_probes) == 2
-
-        # Verify the probes are for the correct neurons
-        actual_recorded_indices = [neuron_idx for neuron_idx, _ in spike_probes]
-        expected_indices = [
-            network._node_to_idx["neuron_1"],
-            network._node_to_idx["neuron_3"],
-        ]
-        assert set(actual_recorded_indices) == set(expected_indices)
-
-    def test_setup_hardware_recording_with_empty_output_neurons(self):
-        """Test _setup_hardware_recording records all neurons when output_neurons is empty."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
-        graph.add_node("neuron_1", component="lif_cell")
-
-        # Empty output_neurons list - should record all
-        config = Configuration(simulation_time=0.1, timestep=0.001, output_neurons=[])
-        network = Network(graph=graph, config=config)
-        backend = HardwareBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
-
-        spike_probes, voltage_probes = experiment._setup_hardware_recording()
-
-        # Should record from all 2 neurons
-        assert len(spike_probes) == 2
 
 
 class TestExperimentCollectResults:
@@ -462,64 +416,37 @@ class TestExperimentCollectResults:
         assert "current" in results["states"]
 
     def test_extract_spike_data_from_monitor(self):
-        """Test _extract_spike_data handles Monitor data format."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
+        """_extract_spike_data reads a time-major Monitor payload per column."""
+        from neuroml2loihi.experiments.experiment import SpikeColumn
 
-        config = Configuration(simulation_time=0.1, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = SimulatorBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
+        experiment = _recording_experiment(SimulatorBackend, 2, None, simulation_time=0.005)
 
-        # Create mock monitor with spike data
-        spike_monitor = Mock()
-        spike_array = np.array([[1, 0, 1, 0, 0]])  # 1 neuron, spikes at t=0 and t=2
-        spike_monitor.get_data.return_value = {"s_out": spike_array}
+        spike_monitor = Mock(spec=["get_data"])
+        # (num_steps, width): column 0 spikes at t=0, t=2; column 1 at t=1.
+        raster = np.array([[1, 0], [0, 1], [1, 0], [0, 0], [0, 0]])
+        spike_monitor.get_data.return_value = {"Receiver": {"payload": raster}}
+        entries = [(1, SpikeColumn(spike_monitor, 0, 2)), (0, SpikeColumn(spike_monitor, 1, 2))]
 
-        result = experiment._extract_spike_data(spike_monitor)
+        result = experiment._extract_spike_data(entries)
 
-        assert "neuron_ids" in result
-        assert "timestamps" in result
-        assert len(result["neuron_ids"]) == 2
-        assert result["neuron_ids"] == [0, 0]
-        assert result["timestamps"][0] == pytest.approx(0.0)
-        assert result["timestamps"][1] == pytest.approx(0.002)
+        pairs = sorted(zip(result["neuron_ids"], result["timestamps"], strict=True))
+        assert pairs == [(0, pytest.approx(0.001)), (1, 0.0), (1, pytest.approx(0.002))]
 
     def test_extract_spike_data_from_hardware_probes(self):
-        """Test _extract_spike_data handles hardware probe list format."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
-        graph.add_node("neuron_1", component="lif_cell")
+        """_extract_spike_data reads a compartment-major StateProbe payload per column."""
+        from neuroml2loihi.experiments.experiment import SpikeColumn
 
-        config = Configuration(simulation_time=0.1, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = SimulatorBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
+        experiment = _recording_experiment(SimulatorBackend, 2, None, simulation_time=0.005)
 
-        # Create mock probe list (hardware format)
-        probe_0 = Mock()
-        probe_0.get_data.return_value = np.array([1, 0, 1, 0, 0])  # spikes at t=0, t=2
+        probe = Mock(spec=["time_series"])
+        # Column 0's 5 steps, then column 1's.
+        probe.time_series = np.array([1, 0, 1, 0, 0, 0, 1, 0, 1, 0])
+        entries = [(0, SpikeColumn(probe, 0, 2)), (1, SpikeColumn(probe, 1, 2))]
 
-        probe_1 = Mock()
-        probe_1.get_data.return_value = np.array([0, 1, 0, 1, 0])  # spikes at t=1, t=3
+        result = experiment._extract_spike_data(entries)
 
-        spike_probes = [(0, probe_0), (1, probe_1)]
-
-        result = experiment._extract_spike_data(spike_probes)
-
-        assert "neuron_ids" in result
-        assert "timestamps" in result
-        assert len(result["neuron_ids"]) == 4  # 2 spikes per neuron
-        # Check neuron 0 spikes
-        assert 0 in result["neuron_ids"]
-        # Check neuron 1 spikes
-        assert 1 in result["neuron_ids"]
+        assert result["neuron_ids"] == [0, 0, 1, 1]
+        assert result["timestamps"] == pytest.approx([0.0, 0.002, 0.001, 0.003])
 
     def test_extract_voltage_data_from_monitor(self):
         """Test _extract_voltage_data handles Monitor data format."""
@@ -656,20 +583,10 @@ class TestExperimentExecuteLava:
     """Tests for Experiment._execute_lava() method."""
 
     def test_execute_lava_with_hardware_backend_creates_probes(self):
-        """Test _execute_lava with hardware backend creates StateProbe list."""
-        graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif_cell": {"type": "iafCell", "attributes": {}},
-        }
-        graph.add_node("neuron_0", component="lif_cell")
+        """Hardware recording setup returns (idx, SpikeColumn) entries."""
+        _requires_lava_loihi()
+        experiment = _recording_experiment(HardwareBackend, 1, ["neuron_0"], 0.01)
 
-        config = Configuration(simulation_time=0.01, timestep=0.001)
-        network = Network(graph=graph, config=config)
-        backend = HardwareBackend(config)
-        experiment = Experiment(network=network, backend=backend, config=config)
-
-        # Test that setup_recording creates probe lists (not raising NotImplementedError)
         spike_probes, voltage_probes = experiment._setup_recording()
-        assert spike_probes is not None
         assert isinstance(spike_probes, list)
         assert len(spike_probes) == 1  # One neuron

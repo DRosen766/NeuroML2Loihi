@@ -4,9 +4,11 @@ These tests use mocking to test Experiment methods without requiring Lava instal
 They are isolated from other tests and won't interfere with Lava-dependent tests.
 """
 
+import json
 from unittest.mock import MagicMock
 
 import networkx as nx
+import numpy as np
 import pytest
 
 
@@ -176,26 +178,35 @@ class TestExperimentCreateInputProcesses:
 
         assert exp._create_input_processes() is None
 
-    def test_pulse_generator_creates_spikes(self):
+    def test_returns_network_input_rows(self):
+        """Input rows are computed by the network; the experiment just uses them."""
         from neuroml2loihi.ir import Configuration
 
         graph = nx.DiGraph()
-        graph.graph["components"] = {
-            "lif": {"type": "iafCell", "attributes": {}},
-            "pg": {
-                "type": "pulseGenerator",
-                "attributes": {"delay": "10ms", "duration": "5ms"},
-            },
-        }
-        graph.graph["inputs"] = [{"target": "n0", "component": "pg"}]
+        graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
         graph.add_node("n0", component="lif")
         config = Configuration(simulation_time=0.02, timestep=0.001)
         exp = create_experiment(graph, config)
+        exp.network.input_rows = [[10, 11, 12], [3]]
 
-        result = exp._create_input_processes()
-        assert result is not None
-        assert "n0" in result
-        assert len(result["n0"]) == 5  # 5ms duration = 5 timesteps
+        assert exp._create_input_processes() == [[10, 11, 12], [3]]
+
+    def test_two_inputs_on_one_target_stay_two_rows(self):
+        """Regression: rows are per input, not per target (no collapsing)."""
+        from neuroml2loihi.ir import Configuration
+
+        graph = nx.DiGraph()
+        graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
+        graph.add_node("n0", component="lif")
+        config = Configuration(simulation_time=0.02, timestep=0.001)
+        exp = create_experiment(graph, config)
+        rows = [[1, 2], [5]]
+
+        raster = exp._build_spike_raster(rows, num_inputs=2, num_steps=20)
+
+        assert raster.shape == (2, 20)
+        assert raster[0].nonzero()[0].tolist() == [1, 2]
+        assert raster[1].nonzero()[0].tolist() == [5]
 
 
 class TestExperimentInit:
@@ -335,56 +346,52 @@ class TestExperimentExtractSpikeData:
     """Tests for _extract_spike_data method."""
 
     def test_extract_spike_data_from_monitor_recorder_list(self):
-        """Simulator backend now provides a list of (idx, Monitor) tuples;
-        Monitor.get_data() returns nested {process: {var: ndarray}}."""
+        """Simulator: (idx, SpikeColumn) entries over one Monitor, whose
+        get_data() returns nested {process: {var: ndarray}}."""
         import numpy as np
 
+        from neuroml2loihi.experiments.experiment import SpikeColumn
         from neuroml2loihi.ir import Configuration
 
         graph = nx.DiGraph()
         graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
         graph.add_node("n0", component="lif")
-        config = Configuration(simulation_time=0.01, timestep=0.001)
+        config = Configuration(simulation_time=0.005, timestep=0.001)
         exp = create_experiment(graph, config)
 
         monitor = MagicMock(spec=["get_data"])
         monitor.get_data.return_value = {
-            "Receiver_proc": {"payload": np.array([1, 0, 1, 0, 0])}
+            "Receiver_proc": {"payload": np.array([[1], [0], [1], [0], [0]])}
         }
 
-        result = exp._extract_spike_data([(0, monitor)])
+        result = exp._extract_spike_data([(0, SpikeColumn(monitor, 0, 1))])
 
         assert result["neuron_ids"] == [0, 0]
-        assert len(result["timestamps"]) == 2
+        assert result["timestamps"] == pytest.approx([0.0, 0.002])
 
     def test_extract_spike_data_from_probe_list(self):
+        """Hardware: (idx, SpikeColumn) entries over one compartment-major StateProbe."""
         import numpy as np
 
+        from neuroml2loihi.experiments.experiment import SpikeColumn
         from neuroml2loihi.ir import Configuration
 
         graph = nx.DiGraph()
         graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
         graph.add_node("n0", component="lif")
         graph.add_node("n1", component="lif")
-        config = Configuration(simulation_time=0.01, timestep=0.001)
+        config = Configuration(simulation_time=0.003, timestep=0.001)
         exp = create_experiment(graph, config)
 
-        # Create mock probe list (hardware format)
-        probe_0 = MagicMock()
-        probe_0.time_series.reshape.return_value = np.array([1, 0, 1])
-
-        probe_1 = MagicMock()
-        probe_1.time_series.reshape.return_value = np.array([0, 1, 0])
-
-        spike_probes = [(0, probe_0), (1, probe_1)]
+        probe = MagicMock(spec=["time_series"])
+        # Column 0 (n0) steps, then column 1 (n1) steps.
+        probe.time_series = np.array([1, 0, 1, 0, 1, 0])
+        spike_probes = [(0, SpikeColumn(probe, 0, 2)), (1, SpikeColumn(probe, 1, 2))]
 
         result = exp._extract_spike_data(spike_probes)
 
-        assert "neuron_ids" in result
-        assert "timestamps" in result
-        # Should have spikes from both neurons
-        assert 0 in result["neuron_ids"]
-        assert 1 in result["neuron_ids"]
+        pairs = sorted(zip(result["neuron_ids"], result["timestamps"], strict=True))
+        assert pairs == [(0, 0.0), (0, 0.002), (1, 0.001)]
 
     def test_extract_spike_data_handles_errors(self):
         """A recorder that raises during data read yields an empty result."""
@@ -399,7 +406,9 @@ class TestExperimentExtractSpikeData:
         bad_recorder = MagicMock(spec=["get_data"])
         bad_recorder.get_data.side_effect = Exception("Error")
 
-        result = exp._extract_spike_data([(0, bad_recorder)])
+        from neuroml2loihi.experiments.experiment import SpikeColumn
+
+        result = exp._extract_spike_data([(0, SpikeColumn(bad_recorder, 0, 1))])
 
         assert result["neuron_ids"] == []
         assert result["timestamps"] == []
@@ -487,7 +496,7 @@ class TestExperimentConnectInputProcesses:
 
         assert exp._input_source is not None
 
-    def test_connect_input_processes_with_invalid_target(self, caplog):
+    def test_connect_input_processes_without_rows(self, caplog):
         import logging
 
         from neuroml2loihi.ir import Configuration
@@ -498,12 +507,9 @@ class TestExperimentConnectInputProcesses:
         config = Configuration(simulation_time=0.02, timestep=0.001)
         exp = create_experiment(graph, config)
 
-        # Create input spike data with invalid target
-        input_spike_data = {"invalid_neuron": [5, 6, 7]}
-
-        # An unresolvable target is skipped (no exception) and logged as a warning.
+        # No input rows: nothing to connect (no exception), logged as a warning.
         with caplog.at_level(logging.WARNING):
-            exp._connect_input_processes(input_spike_data)
+            exp._connect_input_processes([])
 
         assert "No valid input targets found in network" in caplog.text
 
@@ -626,18 +632,18 @@ class TestExperimentGenerateDatFiles:
         # Should have 10 timesteps
         assert len(lines) == 10
 
-        # Check first line (t=0)
+        # Row 0 is the state after the first update, at t = dt
         first_line = lines[0].strip().split("\t")
         assert len(first_line) == 3  # time + 2 neurons
-        assert first_line[0] == "0.0"
-        assert first_line[1] == "0.0"  # neuron_A voltage at t=0
-        assert first_line[2] == "0.0"  # neuron_B voltage at t=0
+        assert first_line[0] == "1.000000E-03"
+        assert first_line[1] == "0.0"  # neuron_A voltage, row 0
+        assert first_line[2] == "0.0"  # neuron_B voltage, row 0
 
-        # Check second line (t=0.001)
+        # Row 1 is at t = 2 dt
         second_line = lines[1].strip().split("\t")
-        assert second_line[0] == "1.000000E-03"  # Time in scientific notation
-        assert second_line[1] == "0.1"  # neuron_A voltage at t=1
-        assert second_line[2] == "0.2"  # neuron_B voltage at t=1
+        assert second_line[0] == "2.000000E-03"  # Time in scientific notation
+        assert second_line[1] == "0.1"  # neuron_A voltage, row 1
+        assert second_line[2] == "0.2"  # neuron_B voltage, row 1
 
     def test_generate_dat_files_skips_when_no_output_columns(self, tmp_path):
         """Test .dat file generation is skipped when no output_columns."""
@@ -749,7 +755,7 @@ class TestExperimentGenerateDatFiles:
         # Check first line - should have zeros for missing neuron
         first_line = lines[0].strip().split("\t")
         assert len(first_line) == 3  # time + 2 neurons
-        assert first_line[0] == "0.0"
+        assert first_line[0] == "1.000000E-03"  # row 0 at t = dt
         assert first_line[1] == "0.0"  # neuron_A voltage
         assert first_line[2] == "0.0"  # neuron_X voltage (zeros because missing)
 
@@ -807,18 +813,25 @@ class TestExperimentGenerateDatFiles:
         assert len(lines) == 10
         assert len(lines[0].strip().split("\t")) == 3  # time + 2 neurons
 
+        # A spike at t sits on row round(t / dt) - 1, whose time stamp is t.
+        line_1 = lines[1].strip().split("\t")
+        assert line_1[0] == "2.000000E-03"
+        assert line_1[1] == "1"
+        assert line_1[2] == "0"
+
         line_2 = lines[2].strip().split("\t")
-        assert line_2[0] == "2.000000E-03"
-        assert line_2[1] == "1"
-        assert line_2[2] == "0"
+        assert line_2[0] == "3.000000E-03"
+        assert line_2[1] == "0"
+        assert line_2[2] == "1"
 
-        line_3 = lines[3].strip().split("\t")
-        assert line_3[1] == "0"
-        assert line_3[2] == "1"
+        line_4 = lines[4].strip().split("\t")
+        assert line_4[0] == "5.000000E-03"
+        assert line_4[1] == "1"
+        assert line_4[2] == "0"
 
-        line_5 = lines[5].strip().split("\t")
-        assert line_5[1] == "1"
-        assert line_5[2] == "0"
+        line_6 = lines[6].strip().split("\t")
+        assert line_6[0] == "7.000000E-03"
+        assert line_6[2] == "1"
 
     def test_generate_dat_files_handles_time_major_voltage(self, tmp_path):
         """Regression test: time-major voltage data is transposed to neuron-major."""
@@ -1442,71 +1455,103 @@ class TestExperimentMemoryMetrics:
 
 
 class TestExperimentComputeEnergy:
-    """Tests for _compute_energy (trapezoidal power integration)."""
+    """_compute_energy: mean power x run time."""
 
-    def test_energy_integrates_power_over_time(self):
-        """A constant power trace integrates to power * duration (in joules)."""
+    @staticmethod
+    def _exp():
         graph, config = _single_lif_graph_config()
-        exp = create_experiment(graph, config)
+        return create_experiment(graph, config)
 
-        # time_stamp is microseconds; [0, 1e6, 2e6] us == [0, 1, 2] s.
-        energy = exp._compute_energy(
+    def test_time_stamp_is_milliseconds(self):
+        """Without the execution-time probe, run time is the sample span in ms."""
+        energy = self._exp()._compute_energy(
             {
-                "time_stamp": [0.0, 1_000_000.0, 2_000_000.0],
+                "time_stamp": [0.0, 1000.0, 2000.0],  # ms -> 0, 1, 2 s
                 "total_power": [2.0, 2.0, 2.0],  # constant 2 W
             }
         )
 
         assert energy["duration_s"] == pytest.approx(2.0)
+        assert energy["duration_source"] == "power_time_stamp"
+        assert energy["power_window_s"] == pytest.approx(2.0)
         assert energy["total_energy_j"] == pytest.approx(4.0)  # 2 W * 2 s
         assert energy["total_mean_w"] == pytest.approx(2.0)
 
-    def test_energy_handles_multiple_power_rails(self):
-        """Every *_power series yields its own _energy_j / _mean_w pair."""
-        graph, config = _single_lif_graph_config()
-        exp = create_experiment(graph, config)
+    def test_lava_us_over_1000_series_gives_seconds(self):
+        """Regression: the power snip stamps in us, lava divides by 1000.
 
-        energy = exp._compute_energy(
+        Brunel N25 (12,000 steps): samples 3.68 s apart on the board read as
+        3680 after lava's division. N2L used to read them as us (3.68 ms) and
+        got energies ~1000x too small.
+        """
+        us = np.linspace(0.0, 3.68e6, 50)  # what the snip records
+        energy = self._exp()._compute_energy(
+            {"time_stamp": (us / 1000).tolist(), "total_power": [0.584] * 50}
+        )
+
+        assert energy["duration_s"] == pytest.approx(3.68)
+        assert energy["total_energy_j"] == pytest.approx(0.584 * 3.68)
+
+    def test_execution_time_is_the_run_time(self):
+        """With the probe, energy = mean power x chip execution time, as in lava's API."""
+        energy = self._exp()._compute_energy(
+            {"time_stamp": [0.0, 3660.0], "total_power": [0.5, 0.7]},
+            execution_time_s=3.68,
+        )
+
+        assert energy["duration_s"] == pytest.approx(3.68)
+        assert energy["duration_source"] == "execution_time"
+        assert energy["power_window_s"] == pytest.approx(3.66)
+        assert energy["total_mean_w"] == pytest.approx(0.6)  # trapezoid mean
+        assert energy["total_energy_j"] == pytest.approx(0.6 * 3.68)
+
+    def test_mean_power_is_weighted_by_sample_spacing(self):
+        """Every *_power series gets its own time-weighted mean and energy."""
+        energy = self._exp()._compute_energy(
             {
-                "time_stamp": [0.0, 2_000_000.0],  # 0 -> 2 s
-                "total_power": [1.0, 3.0],  # trapezoid: (1+3)/2 * 2 = 4 J
-                "vdd_power": [0.0, 2.0],  # (0+2)/2 * 2 = 2 J
+                "time_stamp": [0.0, 1000.0, 3000.0],  # uneven: 1 s then 2 s
+                "total_power": [1.0, 1.0, 4.0],  # (1*1 + 2.5*2) / 3 = 2 W
+                "vdd_power": [0.0, 2.0, 2.0],  # (1*1 + 2*2) / 3 = 5/3 W
             }
         )
 
-        assert energy["total_energy_j"] == pytest.approx(4.0)
-        assert energy["vdd_energy_j"] == pytest.approx(2.0)
-        assert energy["vdd_mean_w"] == pytest.approx(1.0)
+        assert energy["total_mean_w"] == pytest.approx(2.0)
+        assert energy["total_energy_j"] == pytest.approx(6.0)
+        assert energy["vdd_mean_w"] == pytest.approx(5 / 3)
+        assert energy["vdd_energy_j"] == pytest.approx(5.0)
 
-    def test_energy_empty_when_timestamp_too_short(self):
-        """Fewer than two timestamps cannot be integrated -> {}."""
-        graph, config = _single_lif_graph_config()
-        exp = create_experiment(graph, config)
-
-        assert exp._compute_energy({"time_stamp": [0.0], "total_power": [1.0]}) == {}
-        assert exp._compute_energy({"total_power": [1.0, 2.0]}) == {}
-
-    def test_energy_empty_when_duration_non_positive(self):
-        """Identical timestamps give zero duration -> {} (avoids div-by-zero)."""
-        graph, config = _single_lif_graph_config()
-        exp = create_experiment(graph, config)
-
-        assert (
-            exp._compute_energy(
-                {"time_stamp": [5.0, 5.0], "total_power": [1.0, 2.0]}
-            )
-            == {}
+    def test_static_power_scalars(self):
+        energy = self._exp()._compute_energy(
+            {"total_power": [0.6, 0.6], "static_total_power": 0.58}, execution_time_s=2.0
         )
 
-    def test_energy_skips_length_mismatched_rail(self):
-        """A power rail whose length != time_stamp is skipped, others survive."""
-        graph, config = _single_lif_graph_config()
-        exp = create_experiment(graph, config)
+        assert energy["static_total_mean_w"] == pytest.approx(0.58)
+        assert energy["static_total_energy_j"] == pytest.approx(1.16)
 
-        energy = exp._compute_energy(
+    def test_plain_mean_without_usable_time_stamp(self):
+        """Execution time alone is enough; samples are then averaged plainly."""
+        exp = self._exp()
+        for power_data in (
+            {"total_power": [1.0, 3.0]},
+            {"time_stamp": [5.0, 5.0], "total_power": [1.0, 3.0]},
+        ):
+            energy = exp._compute_energy(power_data, execution_time_s=2.0)
+            assert energy["total_mean_w"] == pytest.approx(2.0)
+            assert energy["total_energy_j"] == pytest.approx(4.0)
+            assert "power_window_s" not in energy
+
+    def test_empty_without_run_time_or_rails(self):
+        exp = self._exp()
+        assert exp._compute_energy({"time_stamp": [0.0], "total_power": [1.0]}) == {}
+        assert exp._compute_energy({"total_power": [1.0, 2.0]}) == {}
+        assert exp._compute_energy({"time_stamp": [5.0, 5.0], "total_power": [1.0, 2.0]}) == {}
+        assert exp._compute_energy({"time_stamp": [0.0, 1.0]}, execution_time_s=1.0) == {}
+
+    def test_skips_length_mismatched_rail(self):
+        energy = self._exp()._compute_energy(
             {
-                "time_stamp": [0.0, 1_000_000.0, 2_000_000.0],
-                "total_power": [1.0, 1.0, 1.0],  # matches -> integrated
+                "time_stamp": [0.0, 1000.0, 2000.0],
+                "total_power": [1.0, 1.0, 1.0],  # matches -> kept
                 "vdd_power": [1.0, 1.0],  # wrong length -> skipped
             }
         )
@@ -1514,3 +1559,289 @@ class TestExperimentComputeEnergy:
         assert "total_energy_j" in energy
         assert "vdd_energy_j" not in energy
         assert energy["duration_s"] == pytest.approx(2.0)
+
+
+class TestExecutionTime:
+    """Loihi2ExecutionTime probe settings and summary."""
+
+    def test_probe_bins_cover_the_run(self):
+        from neuroml2loihi.experiments.experiment import Experiment
+
+        assert Experiment._execution_time_probe_args(12000) == {
+            "t_start": 1,
+            "t_end": 12000,
+            "buffer_size": 128,
+            "bin_size": 94,
+        }
+        assert Experiment._execution_time_probe_args(50)["bin_size"] == 1
+
+    def test_summary_converts_us_per_step_to_seconds(self):
+        from types import SimpleNamespace
+
+        from neuroml2loihi.experiments.experiment import Experiment
+
+        per_step = np.array([300.0, 300.0, 200.0, 200.0, 100.0])  # us, bins of 2
+        probe = SimpleNamespace(
+            execution_time_per_step=per_step,
+            spiking_time_per_step=per_step * 0.9,
+            management_time_per_step=per_step * 0.1,
+            host_time_per_step=np.zeros(5),
+            learning_time_per_step=np.zeros(5),
+            pre_lrn_time_per_step=np.zeros(5),
+            bin_size=2,
+        )
+        out = Experiment._execution_time_summary(probe)
+
+        assert out["steps"] == 5
+        assert out["total_s"] == pytest.approx(1.1e-3)
+        assert out["steps_per_s"] == pytest.approx(5 / 1.1e-3)
+        assert out["mean_us_per_step"] == pytest.approx(220.0)
+        assert out["spiking_s"] == pytest.approx(0.99e-3)
+        assert out["management_s"] == pytest.approx(0.11e-3)
+        assert out["bin_size"] == 2
+        assert out["us_per_step_by_bin"] == [300.0, 200.0, 100.0]
+        json.dumps(out)  # plain types only
+
+    def test_chip_counts_are_optional(self):
+        from types import SimpleNamespace
+
+        from neuroml2loihi.experiments.experiment import Experiment
+
+        both = SimpleNamespace(num_alloc_chips=np.array([1]), num_available_chips=1)
+        assert Experiment._chip_counts(both) == {"num_alloc_chips": 1, "num_available_chips": 1}
+        assert Experiment._chip_counts(SimpleNamespace()) == {}
+
+    def test_execution_time_json_is_saved(self, tmp_path):
+        graph, config = _single_lif_graph_config()
+        exp = create_experiment(graph, config)
+        exp._results = {
+            "metadata": {"backend": "HardwareBackend"},
+            "spikes": {"neuron_ids": [], "timestamps": []},
+            "states": {"voltage": [], "current": []},
+            "energy": {"duration_s": 2.0, "duration_source": "execution_time"},
+            "execution_time": {"steps": 5, "total_s": 2.0},
+        }
+        exp.save_artifacts(output_dir=tmp_path)
+
+        assert json.loads((tmp_path / "execution_time.json").read_text())["total_s"] == 2.0
+        energy = json.loads((tmp_path / "energy.json").read_text())
+        assert energy["duration_source"] == "execution_time"
+
+
+class TestRecordVoltageSwitch:
+    """config.parameters["record_voltage"] turns the full-v recording off."""
+
+    @staticmethod
+    def _experiment(record_voltage, monkeypatch):
+        import sys
+
+        from neuroml2loihi.ir import Configuration
+
+        for name in (
+            "lava.proc.dense.process",
+            "lava.proc.monitor.process",
+            "lava.proc.receiver.process",
+            "lava.utils.loihi2_state_probes",
+        ):
+            monkeypatch.setitem(sys.modules, name, MagicMock())
+        graph = nx.DiGraph()
+        graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
+        graph.add_node("n0", component="lif")
+        config = Configuration(simulation_time=0.01, timestep=0.001)
+        if record_voltage is not None:
+            config.set_parameter("record_voltage", record_voltage)
+        return create_experiment(graph, config)
+
+    @pytest.mark.parametrize("value", [None, True, "true"])
+    def test_voltage_is_recorded_by_default_and_when_on(self, value, monkeypatch):
+        exp = self._experiment(value, monkeypatch)
+        _, voltage = exp._setup_simulator_recording()
+        assert voltage is not None
+        _, probes = exp._setup_hardware_recording()
+        assert len(probes) == 1
+
+    @pytest.mark.parametrize("value", [False, "false", "off"])
+    def test_no_voltage_recorder_when_off(self, value, monkeypatch):
+        exp = self._experiment(value, monkeypatch)
+        _, voltage = exp._setup_simulator_recording()
+        assert voltage is None
+        _, probes = exp._setup_hardware_recording()
+        assert probes == []
+        assert exp._extract_voltage_data(voltage) == {"voltage": [], "current": []}
+
+    def test_voltage_dat_files_are_skipped_when_off(self, monkeypatch, tmp_path, caplog):
+        from neuroml2loihi.ir import OutputFileSpec
+
+        exp = self._experiment(False, monkeypatch)
+        exp.config.output_files = [
+            OutputFileSpec(id="v", file_name="v.dat", columns=[{"id": "c", "quantity": "n0/v"}])
+        ]
+        exp._results = {"spikes": {}, "states": {"voltage": [], "current": []}}
+        with caplog.at_level("INFO"):
+            exp._generate_dat_files(tmp_path)
+        assert not (tmp_path / "v.dat").exists()
+        assert "record_voltage = false" in caplog.text
+
+
+class TestBatchedSpikeRecorder:
+    """Batched spike recorder read-out: one recorder, one column per neuron."""
+
+    @staticmethod
+    def _experiment(num_steps=4):
+        from neuroml2loihi.ir import Configuration
+
+        graph = nx.DiGraph()
+        graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
+        for n in ("n0", "n1", "n2"):
+            graph.add_node(n, component="lif")
+        config = Configuration(simulation_time=num_steps * 0.001, timestep=0.001)
+        return create_experiment(graph, config)
+
+    # Recorded neurons 2 and 0 (columns 0 and 1); 4 steps.
+    # Neuron 2 spikes at steps 1 and 3, neuron 0 at step 2.
+    RASTER = [[0, 0], [1, 0], [0, 1], [1, 0]]  # (num_steps, width)
+
+    def _check(self, exp, recorder):
+        from neuroml2loihi.experiments.experiment import SpikeColumn
+
+        entries = [(2, SpikeColumn(recorder, 0, 2)), (0, SpikeColumn(recorder, 1, 2))]
+        result = exp._extract_spike_data(entries)
+        pairs = sorted(zip(result["neuron_ids"], result["timestamps"], strict=True))
+        assert pairs == [(0, 0.002), (2, 0.001), (2, 0.003)]
+
+    def test_simulator_monitor_time_major(self):
+        import numpy as np
+
+        monitor = MagicMock(spec=["get_data"])
+        monitor.get_data.return_value = {"Receiver": {"payload": np.array(self.RASTER)}}
+        self._check(self._experiment(), monitor)
+
+    def test_hardware_probe_flat_is_compartment_major(self):
+        import numpy as np
+
+        probe = MagicMock(spec=["time_series"])
+        # StateProbe concatenates one probe per compartment: column 0's steps, then column 1's.
+        probe.time_series = np.array(self.RASTER).T.reshape(-1)
+        self._check(self._experiment(), probe)
+
+    def test_hardware_probe_2d_compartment_major(self):
+        import numpy as np
+
+        probe = MagicMock(spec=["time_series"])
+        probe.time_series = np.array(self.RASTER).T
+        self._check(self._experiment(), probe)
+
+    def test_payload_is_read_once(self):
+        import numpy as np
+
+        monitor = MagicMock(spec=["get_data"])
+        monitor.get_data.return_value = {"Receiver": {"payload": np.array(self.RASTER)}}
+        self._check(self._experiment(), monitor)
+        assert monitor.get_data.call_count == 1
+
+    def test_wrong_size_raises(self):
+        import numpy as np
+
+        from neuroml2loihi.exceptions import RunError
+        from neuroml2loihi.experiments.experiment import SpikeColumn
+
+        probe = MagicMock(spec=["time_series"])
+        probe.time_series = np.zeros(5)
+        with pytest.raises(RunError, match="Batched spike recorder returned shape"):
+            self._experiment()._batched_spike_matrix(SpikeColumn(probe, 0, 2))
+
+    def test_probe_objects_are_deduplicated(self):
+        from neuroml2loihi.experiments.experiment import SpikeColumn, spike_probe_objects
+
+        shared, other = object(), object()
+        entries = [
+            (2, SpikeColumn(shared, 0, 2)),
+            (0, SpikeColumn(shared, 1, 2)),
+            (1, SpikeColumn(other, 0, 1)),
+        ]
+        assert spike_probe_objects(entries) == [shared, other]
+
+    def test_spike_indices_are_unique_in_column_order(self):
+        from neuroml2loihi.ir.config import OutputFileSpec
+
+        exp = self._experiment()
+        exp.config.output_files = [
+            OutputFileSpec(
+                id="spikes",
+                file_name="t.spikes",
+                columns=[
+                    {"id": "a", "quantity": "n2/v"},
+                    {"id": "b", "quantity": "n0/v"},
+                    {"id": "c", "quantity": "n2/v"},
+                    {"id": "d", "quantity": "missing/v"},
+                ],
+            )
+        ]
+        idx = exp.network._node_to_idx
+        assert exp._spike_indices() == [idx["n2"], idx["n0"]]
+
+
+class TestOutputTimeConvention:
+    """Output rows are at t = (r + 1) * dt."""
+
+    def test_sample_time_and_row_are_inverse(self):
+        from neuroml2loihi.experiments.experiment import sample_row, sample_time
+
+        dt = 2.5e-5
+        for row in (0, 1, 599, 11999):
+            assert sample_row(sample_time(row, dt), dt) == row
+        assert sample_time(0, dt) == dt
+        # NEURON-style float noise rounds to the nearest row, not down.
+        assert sample_row(2.9999999999999997e-04, 1e-4) == 2
+
+    def test_spike_on_last_step_is_written(self, tmp_path):
+        """A spike at t = N * dt lands on the last row (it was dropped before)."""
+        from neuroml2loihi.ir import Configuration, OutputFileSpec
+
+        graph = nx.DiGraph()
+        graph.graph["components"] = {"lif": {"type": "iafCell", "attributes": {}}}
+        graph.add_node("A[0]", component="lif")
+        cols = [{"id": "A", "quantity": "A/0/lif/v"}]
+        config = Configuration(
+            simulation_time=0.005,
+            timestep=0.001,
+            output_files=[OutputFileSpec(id="spikes", file_name="s.dat", columns=cols)],
+        )
+        exp = create_experiment(graph, config)
+        exp._results = {
+            "metadata": {},
+            "spikes": {"neuron_ids": [0, 0], "timestamps": [0.001, 0.005]},
+            "states": {"voltage": [], "current": []},
+        }
+        exp._generate_dat_files(tmp_path)
+
+        rows = [line.split("\t") for line in (tmp_path / "s.dat").read_text().splitlines()]
+        assert len(rows) == 5
+        assert [r[0] for r in rows] == [f"{(i + 1) * 0.001:.6E}" for i in range(5)]
+        assert [r[1] for r in rows] == ["1", "0", "0", "0", "1"]
+
+
+def test_build_spike_raster_vectorised_matches_loop():
+    """Arrays, lists, empty rows and out-of-range steps give the old loop's raster."""
+    import numpy as np
+
+    from neuroml2loihi.experiments.experiment import Experiment
+
+    rng = np.random.default_rng(0)
+    num_steps = 50
+    rows = [
+        rng.integers(-5, num_steps + 5, rng.integers(0, 30)).astype(np.int32) for _ in range(40)
+    ]
+    rows[3] = []
+    rows[7] = [1, 1, 2]
+    expected = np.zeros((len(rows), num_steps), dtype=np.int32)
+    for i, r in enumerate(rows):
+        for t in r:
+            if 0 <= t < num_steps:
+                expected[i, t] = 1
+    exp = Experiment.__new__(Experiment)
+    got = exp._build_spike_raster(rows, len(rows), num_steps)
+    np.testing.assert_array_equal(got, expected)
+    assert got.dtype == np.int32
+    # Fewer rows than inputs, and every row empty.
+    assert exp._build_spike_raster([[]], 3, num_steps).sum() == 0

@@ -11,6 +11,7 @@ from neuroml2loihi.comparison.voltage_comparison import (
     convert_voltage_dat_to_spike_dat,
     extract_experiment_voltage_signal,
     parse_voltage_dat_file,
+    time_aligned_slices,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "convert_to_neo_analog_signal",
     "extract_experiment_voltage_signal",
     "convert_voltage_dat_to_spike_dat",
+    "time_aligned_slices",
 ]

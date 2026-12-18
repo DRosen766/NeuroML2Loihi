@@ -117,7 +117,7 @@ class TestConfiguration:
     def test_num_steps_handles_float_rounding(self):
         """Regression: 0.300s @ 0.02ms step must give 15000, not 14999.
 
-        See issue #197: naive ``int(0.300 / 0.00002) == 14999``.
+        Naive ``int(0.300 / 0.00002) == 14999``.
         """
         config = Configuration(simulation_time=0.300, timestep=0.00002)
         assert config.num_steps == 15000
@@ -255,3 +255,23 @@ class TestConfiguration:
         assert restored.output_neurons == original.output_neurons
         assert restored.output_file == original.output_file
         assert restored.parameters == original.parameters
+
+
+class TestGetFlag:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [(True, True), (False, False), ("true", True), (" Off ", False), ("1", True), (0, False)],
+    )
+    def test_accepts_bools_and_boolean_strings(self, value, expected):
+        config = Configuration()
+        config.set_parameter("record_voltage", value)
+        assert config.get_flag("record_voltage", True) is expected
+
+    def test_default_when_absent(self):
+        assert Configuration().get_flag("record_voltage", True) is True
+
+    def test_rejects_other_values(self):
+        config = Configuration()
+        config.set_parameter("record_voltage", "sometimes")
+        with pytest.raises(ValueError, match="record_voltage"):
+            config.get_flag("record_voltage", True)

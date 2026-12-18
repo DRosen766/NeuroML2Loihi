@@ -1,0 +1,19 @@
+<Lems>
+    <Target component="sim"/>
+    <Include file="Cells.xml"/>
+    <Include file="Networks.xml"/>
+    <Include file="Simulation.xml"/>
+    <Include file="PyNN.xml"/>
+    <Include file="exptwo.net.nml"/>
+    <Simulation id="sim" length="60ms" step="0.02ms" target="exptwo" seed="0">
+        <OutputFile id="v" fileName="exptwo.v.dat">
+            <OutputColumn id="v" quantity="pop/0/cell/v"/>
+        </OutputFile>
+        <OutputFile id="spikes" fileName="exptwo.n2l.spikes">
+            <OutputColumn id="pop_v" quantity="pop/0/cell/v"/>
+        </OutputFile>
+        <EventOutputFile id="events" fileName="exptwo.spikes" format="TIME_ID">
+            <EventSelection id="0" select="pop/0/cell" eventPort="spike"/>
+        </EventOutputFile>
+    </Simulation>
+</Lems>

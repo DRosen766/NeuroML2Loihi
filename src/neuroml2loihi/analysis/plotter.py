@@ -350,7 +350,8 @@ class Plotter:
             n_neurons = len(neuron_names_sorted)
 
         timestep_seconds = float(getattr(config, "timestep", 1.0)) if config else 1.0
-        time_ms = np.arange(n_timesteps, dtype=float) * timestep_seconds * 1000.0
+        # Row r is the state after update r + 1, at (r + 1) * dt.
+        time_ms = (np.arange(n_timesteps, dtype=float) + 1) * timestep_seconds * 1000.0
 
         fig_height = max(16, n_neurons * 0.08)
         fig, ax = plt.subplots(figsize=(_FIGURE_WIDTH_IN, fig_height))

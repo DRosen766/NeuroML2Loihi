@@ -224,4 +224,5 @@ class TestLavaBackendPropertyWithRealLava:
 
         # Should return the actual Lava backend classes
         assert sim.backend is Loihi2SimCfg
-        assert hw.backend is Loihi2HwCfg
+        # N2LLoihi2HwCfg: Loihi2HwCfg plus N2L's hardware process models.
+        assert issubclass(hw.backend, Loihi2HwCfg)

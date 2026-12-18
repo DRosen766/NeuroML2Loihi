@@ -18,6 +18,10 @@ from neuroml2loihi.experiments import Experiment
 from neuroml2loihi.ir import Configuration
 from neuroml2loihi.networks import Network
 
+# These suites use attribute-less components, which only the static
+# (v1) mappings accept; derived assembly is covered elsewhere.
+pytestmark = pytest.mark.usefixtures("legacy_mappings")
+
 # Try to import backends - will fail if Lava is not installed
 try:
     from neuroml2loihi.backends import HardwareBackend, SimulatorBackend
@@ -312,12 +316,12 @@ class TestExperimentSaveArtifacts:
         first_line = lines[0].strip().split("\t")
         assert len(first_line) == 3  # time + 2 neurons
 
-        # First line should start with "0.0"
-        assert first_line[0] == "0.0"
+        # Row 0 is the state after the first update, at t = dt
+        assert first_line[0] == "1.000000E-03"
 
         # Check second line has time in scientific notation
         second_line = lines[1].strip().split("\t")
-        assert second_line[0] == "1.000000E-03"  # 0.001 in scientific notation
+        assert second_line[0] == "2.000000E-03"  # 0.002 in scientific notation
 
     def test_save_artifacts_skips_dat_when_no_output_columns(self, tmp_path):
         """Test save_artifacts skips .dat file when output_columns not configured."""

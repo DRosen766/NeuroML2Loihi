@@ -27,7 +27,7 @@ backend.
      - What happens
    * - 1
      - **Parse**
-     - :doc:`Parsers <03_parsers>` read the NeuroML structure into a ``networkx.MultiDiGraph`` and the LEMS experiment into a :doc:`Configuration <02_ir>`.
+     - :doc:`Parsers <03_parsers>` read the NeuroML structure into a ``networkx.MultiDiGraph`` (connections as per-projection tables) and the LEMS experiment into a :doc:`Configuration <02_ir>`.
    * - 2
      - **Assemble**
      - The :doc:`Network <01_architecture>` layer binds model structure to Loihi processes, using tag-to-process mappings.

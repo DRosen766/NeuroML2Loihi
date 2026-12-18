@@ -22,6 +22,8 @@ not define them.
 04_experiments
 05_backends
 06_comparison
+07_shared_inputs
+08_scalable_ir
 ```
 
 ```{toctree}

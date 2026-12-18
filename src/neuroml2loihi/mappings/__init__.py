@@ -1,12 +1,42 @@
-"""Mapping module for NeuroML-to-process conversions.
+"""NeuroML component -> Lava process mappings.
 
-Provides a simple dictionary mapping NeuroML component tags to their
-corresponding Lava process implementations.
+One registry maps every NeuroML component tag to either
 
-Note: Lava must be installed from source. See README.md for installation instructions.
+* a **mapping function** ``(Component, MappingContext) -> spec`` that derives
+  Lava parameters from the component's own attributes (all built-ins, see
+  :mod:`neuroml2loihi.mappings.builtins`), registered with
+  :func:`register_mapping_function`; or
+* a **static entry** (a process class, optionally with fixed constructor
+  ``params``), registered with :func:`register_mapping`. This is the v1
+  behaviour and is kept for backward compatibility; a network whose cells use
+  a static entry is assembled exactly as before (raw NML weights, input
+  weight 1.0 x ``input_weight_scale_factor``).
+
+The paper-v1 hand-tuned constants (sim ``du=0, dv=0``; hardware ``du=49,
+dv=8, vth=131071``) are no longer the default. Restore them with
+:func:`use_paper_v1_mappings`.
+
+Lava must be installed from source to *assemble* networks; the registry
+itself and the built-in derivations import without Lava.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from typing import Any
+
+from neuroml2loihi.mappings.api import (
+    Component,
+    InputDrive,
+    InputSpec,
+    MappingContext,
+    MappingError,
+    ProcessSpec,
+    SynapseSpec,
+    resolve_process,
+)
+from neuroml2loihi.mappings.builtins import BUILTIN_MAPPINGS, BUILTIN_TAGS, SPIKE_SOURCE_TAGS
+from neuroml2loihi.mappings.units import parse_quantity
 
 # Sentinel distinguishing "no default given" from an explicit default of None.
 _MISSING = object()
@@ -15,14 +45,38 @@ _MISSING = object()
 _LIF = None
 _Dense = None
 _LAVA_IMPORT_ERROR = None
-
-# Lazy-loaded mapping
-_NEUROPROCMAPPING = None
 _HARDWARE_AVAILABLE = None
 
+#: Default process for each built-in tag (``None`` for input components).
+_BUILTIN_PROCESS: dict[str, str | None] = {
+    "iafCell": "lava.proc.lif.process:LIF",
+    "iafRefCell": "lava.proc.lif.process:LIFRefractory",
+    "IF_curr_exp": "lava.proc.lif.process:LIFRefractory",
+    "IF_curr_alpha": "lava.proc.lif.process:LIFRefractory",
+    "expTwoSynapse": "lava.proc.dense.process:Dense",
+    "expCurrSynapse": "lava.proc.sparse.process:DelaySparse",
+    "alphaCurrSynapse": "lava.proc.sparse.process:DelaySparse",
+    "pulseGenerator": None,
+    "spikeArray": None,
+    "SpikeSourcePoisson": None,
+}
 
-def _ensure_lava_imported():
-    """Ensure Lava process classes are imported.
+
+def _builtin_registry() -> dict[str, Any]:
+    return {
+        tag: {"process": _BUILTIN_PROCESS.get(tag), "function": fn, "builtin": True}
+        for tag, fn in BUILTIN_MAPPINGS.items()
+    }
+
+
+# The registry. Values are a process class/identifier (static), a dict
+# ``{"process": cls, "params": {...}}`` (static with params), or a dict
+# ``{"process": cls_or_import_string, "function": fn}`` (mapping function).
+_NEUROPROCMAPPING: dict[str, Any] = _builtin_registry()
+
+
+def _ensure_lava_imported() -> None:
+    """Ensure Lava process classes are importable.
 
     Raises:
         ImportError: If Lava is not installed.
@@ -30,11 +84,9 @@ def _ensure_lava_imported():
     global _LIF, _Dense, _LAVA_IMPORT_ERROR
 
     if _LIF is not None and _Dense is not None:
-        return  # Already imported
-
+        return
     if _LAVA_IMPORT_ERROR is not None:
-        raise _LAVA_IMPORT_ERROR  # Re-raise cached error
-
+        raise _LAVA_IMPORT_ERROR
     try:
         from lava.proc.dense.process import Dense
         from lava.proc.lif.process import LIF
@@ -50,68 +102,25 @@ def _ensure_lava_imported():
         raise _LAVA_IMPORT_ERROR from e
 
 
-def _ensure_mapping_initialized():
-    """Ensure NEUROPROCMAPPING is initialized.
+def _ensure_mapping_initialized() -> None:
+    """Ensure Lava is available before the mapping is used for assembly.
 
     Raises:
         ImportError: If Lava is not installed.
     """
-    global _NEUROPROCMAPPING, _HARDWARE_AVAILABLE
-
-    if _NEUROPROCMAPPING is not None:
-        return  # Already initialized
-
+    global _HARDWARE_AVAILABLE
     _ensure_lava_imported()
+    if _HARDWARE_AVAILABLE is None:
+        try:
+            import lava.magma.compiler.subcompilers.nc.ncproc_compiler  # noqa: F401
 
-    # Simulator-specific process mappings
-    # "iafCell" uses the extended dict format to demonstrate per-mapping params:
-    # du=0 and dv=0 set the current and voltage decay constants to zero, which
-    # disables decay entirely (the state persists fully between timesteps).
-    _simulator_mapping: dict[str, Any] = {
-        "iafCell": {
-            "process": _LIF,
-            "params": {
-                "du": 0,  # zero decay constant: no current decay
-                "dv": 0,  # zero decay constant: no voltage decay
-            },
-        },
-        "expTwoSynapse": _Dense,
-    }
-
-    # Hardware-specific process mappings
-    _hardware_mapping: dict[str, Any] = {
-        "iafCell": {
-            "process": _LIF,
-            "params": {
-                # Loihi's internal voltage threshold corresponding to 1.0 in floating-point.
-                "vth": 131071,
-                # Current/voltage decay constants tuned so the hardware
-                # neuron's dynamics match the reference simulation. These
-                # values were selected empirically; the earlier defaults
-                # (du=50, dv=10) produced a mismatched operating point.
-                "du": 49,  # tuned current decay
-                "dv": 8,  # tuned voltage decay
-            },
-        },
-        "expTwoSynapse": _Dense,
-    }
-
-    # Check if hardware packages are available
-    _HARDWARE_AVAILABLE = False
-    try:
-        import lava.magma.compiler.subcompilers.nc.ncproc_compiler  # noqa: F401
-
-        _HARDWARE_AVAILABLE = True
-        # Use hardware mapping if available
-        _NEUROPROCMAPPING = _hardware_mapping.copy()
-    except ImportError:
-        # Use simulator mapping as fallback
-        _NEUROPROCMAPPING = _simulator_mapping.copy()
+            _HARDWARE_AVAILABLE = True
+        except ImportError:
+            _HARDWARE_AVAILABLE = False
 
 
-# Property to lazily initialize NEUROPROCMAPPING
 class _MappingProxy(dict):
-    """Proxy class for lazy NEUROPROCMAPPING initialization."""
+    """Dict-like view of the registry that requires Lava (legacy interface)."""
 
     def __getitem__(self, key):
         _ensure_mapping_initialized()
@@ -171,11 +180,17 @@ class _MappingProxy(dict):
 NEUROPROCMAPPING = _MappingProxy()
 
 
-def get_mapping() -> dict[str, Any]:
-    """Get the active NeuroML-to-process mapping.
+def _require_initialized() -> None:
+    try:
+        _ensure_mapping_initialized()
+    except ImportError as e:
+        raise RuntimeError(
+            "Mapping not initialized. Call get_mapping() first to initialize."
+        ) from e
 
-    Returns:
-        Dictionary mapping NeuroML tags to Lava process classes.
+
+def get_mapping() -> dict[str, Any]:
+    """Return a copy of the registry.
 
     Raises:
         ImportError: If Lava is not installed.
@@ -185,58 +200,35 @@ def get_mapping() -> dict[str, Any]:
 
 
 def get_process_for_tag(tag: str) -> Any:
-    """Retrieve Lava process class for a NeuroML tag.
+    """Return the Lava process class for a NeuroML tag.
 
-    Supports both the plain-class format and the extended dict format
-    ``{"process": cls, "params": {...}}``.
-
-    Args:
-        tag: NeuroML component tag (e.g., "iafCell").
-
-    Returns:
-        Lava process class for the tag.
+    For mapping-function entries this is the default process the function
+    returns; the function may still choose another process per component.
 
     Raises:
-        KeyError: If tag is not found in the mapping.
-        ImportError: If Lava is not installed.
+        KeyError: If the tag is not registered.
+        RuntimeError: If Lava is not installed.
     """
-    try:
-        _ensure_mapping_initialized()
-    except ImportError as e:
-        raise RuntimeError(
-            "Mapping not initialized. Call get_mapping() first to initialize."
-        ) from e
+    _require_initialized()
     if tag not in _NEUROPROCMAPPING:
         raise KeyError(f"NeuroML tag '{tag}' not found in NEUROPROCMAPPING")
     entry = _NEUROPROCMAPPING[tag]
     if isinstance(entry, dict):
-        return entry["process"]
+        process = entry.get("process")
+        if "function" in entry and isinstance(process, str):
+            return resolve_process(process)
+        return process
     return entry
 
 
 def get_params_for_tag(tag: str) -> dict[str, Any]:
-    """Retrieve initialization parameters for a NeuroML tag.
-
-    Returns the ``params`` dict stored in the mapping entry when the entry
-    uses the extended dict format ``{"process": cls, "params": {...}}``.
-    Returns an empty dict for plain-class entries.
-
-    Args:
-        tag: NeuroML component tag (e.g., "iafCell").
-
-    Returns:
-        Dict of keyword arguments to forward to the process constructor.
+    """Return the static constructor ``params`` of a tag (``{}`` otherwise).
 
     Raises:
-        KeyError: If tag is not found in the mapping.
-        ImportError: If Lava is not installed.
+        KeyError: If the tag is not registered.
+        RuntimeError: If Lava is not installed.
     """
-    try:
-        _ensure_mapping_initialized()
-    except ImportError as e:
-        raise RuntimeError(
-            "Mapping not initialized. Call get_mapping() first to initialize."
-        ) from e
+    _require_initialized()
     if tag not in _NEUROPROCMAPPING:
         raise KeyError(f"NeuroML tag '{tag}' not found in NEUROPROCMAPPING")
     entry = _NEUROPROCMAPPING[tag]
@@ -245,14 +237,30 @@ def get_params_for_tag(tag: str) -> dict[str, Any]:
     return {}
 
 
-def is_hardware_capable() -> bool:
-    """Check if Lava hardware packages are available.
+def get_mapping_function(tag: str) -> Callable[..., Any] | None:
+    """Return the mapping function registered for a tag, or ``None`` (static/unknown).
 
-    Returns:
-        True if hardware packages are available, False otherwise.
+    Does not require Lava.
     """
+    entry = _NEUROPROCMAPPING.get(tag)
+    if isinstance(entry, dict):
+        return entry.get("function")
+    return None
+
+
+def get_entry(tag: str) -> Any:
+    """Return the raw registry entry for a tag (``None`` if unknown). No Lava needed."""
+    return _NEUROPROCMAPPING.get(tag)
+
+
+def registered_tags() -> list[str]:
+    """Tags currently in the registry. Does not require Lava (used by the parser)."""
+    return list(_NEUROPROCMAPPING)
+
+
+def is_hardware_capable() -> bool:
+    """Return True if the Lava Loihi 2 hardware compiler is importable."""
     if _HARDWARE_AVAILABLE is None:
-        # Check hardware capability without initializing full mapping
         try:
             import lava.magma.compiler.subcompilers.nc.ncproc_compiler  # noqa: F401
 
@@ -263,10 +271,7 @@ def is_hardware_capable() -> bool:
 
 
 def list_available_tags() -> list[str]:
-    """List all supported NeuroML tags.
-
-    Returns:
-        List of supported NeuroML component tags.
+    """List all registered NeuroML tags.
 
     Raises:
         ImportError: If Lava is not installed.
@@ -275,16 +280,11 @@ def list_available_tags() -> list[str]:
     return list(_NEUROPROCMAPPING.keys())
 
 
-def register_mapping(
-    tag: str, process: Any, params: dict[str, Any] | None = None
-) -> None:
-    """Register or override a custom mapping.
+def register_mapping(tag: str, process: Any, params: dict[str, Any] | None = None) -> None:
+    """Register a static mapping (the v1 interface).
 
-    Args:
-        tag: NeuroML component tag.
-        process: Process class or identifier to map to.
-        params: Optional dictionary of keyword arguments forwarded to the
-            process constructor during network initialization.
+    The process is instantiated with ``params`` unchanged for every component
+    of the tag; NML attributes are ignored. Overrides any built-in.
 
     Raises:
         TypeError: If params is provided but is not a dict.
@@ -299,12 +299,98 @@ def register_mapping(
         _NEUROPROCMAPPING[tag] = process
 
 
+def register_mapping_function(
+    tag: str, function: Callable[..., Any] | None = None, process: Any = None
+):
+    """Register a mapping function for a NeuroML tag (overrides any built-in).
+
+    Usable directly or as a decorator::
+
+        register_mapping_function("myCell", my_fn)
+
+        @register_mapping_function("myCell")
+        def my_fn(component, ctx): ...
+
+    Args:
+        tag: NeuroML element name.
+        function: ``(Component, MappingContext) -> ProcessSpec | SynapseSpec | InputSpec``.
+        process: Optional default process (reported by
+            :func:`get_process_for_tag`).
+
+    Does not require Lava.
+    """
+
+    def _register(fn: Callable[..., Any]) -> Callable[..., Any]:
+        if not callable(fn):
+            raise TypeError(f"mapping function must be callable, got {type(fn).__name__}")
+        _NEUROPROCMAPPING[tag] = {"process": process, "function": fn}
+        return fn
+
+    if function is not None:
+        return _register(function)
+    return _register
+
+
+def reset_mappings() -> None:
+    """Restore the registry to the built-in mapping functions only."""
+    _NEUROPROCMAPPING.clear()
+    _NEUROPROCMAPPING.update(_builtin_registry())
+
+
+#: Paper-v1 hand-tuned constants (static mappings).
+PAPER_V1_CONSTANTS: dict[str, dict[str, Any]] = {
+    "sim": {"du": 0, "dv": 0},
+    "hw": {"vth": 131071, "du": 49, "dv": 8},
+}
+
+
+def use_paper_v1_mappings(backend: str | None = None) -> None:
+    """Register the paper-v1 static mappings.
+
+    ``iafCell`` -> ``LIF`` with the v1 constants and ``expTwoSynapse`` -> ``Dense``.
+
+    Networks assembled afterwards reproduce the v1 runs bit for bit: static
+    neuron constants, raw NML weights, and one input spike per step at weight
+    ``1.0 x input_weight_scale_factor``.
+
+    Args:
+        backend: ``"sim"`` or ``"hw"``; defaults to ``"hw"`` when the Loihi 2
+            compiler is importable, matching the v1 auto-selection.
+    """
+    _ensure_mapping_initialized()
+    if backend is None:
+        backend = "hw" if is_hardware_capable() else "sim"
+    from lava.proc.dense.process import Dense
+    from lava.proc.lif.process import LIF
+
+    register_mapping("iafCell", LIF, params=dict(PAPER_V1_CONSTANTS[backend]))
+    register_mapping("expTwoSynapse", Dense)
+
+
 __all__ = [
+    "BUILTIN_TAGS",
+    "Component",
+    "InputDrive",
+    "InputSpec",
+    "MappingContext",
+    "MappingError",
     "NEUROPROCMAPPING",
+    "PAPER_V1_CONSTANTS",
+    "ProcessSpec",
+    "SPIKE_SOURCE_TAGS",
+    "SynapseSpec",
+    "get_entry",
     "get_mapping",
+    "get_mapping_function",
     "get_params_for_tag",
     "get_process_for_tag",
     "is_hardware_capable",
     "list_available_tags",
+    "parse_quantity",
     "register_mapping",
+    "register_mapping_function",
+    "registered_tags",
+    "reset_mappings",
+    "resolve_process",
+    "use_paper_v1_mappings",
 ]
