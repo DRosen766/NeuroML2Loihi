@@ -131,7 +131,8 @@ recurrent `Dense` connectivity), and both spikes and voltages are recorded via
 
 ![Hardware recording pipeline](docs/images/hardware_pipeline.png)
 
-See [`docs/`](docs/) for detailed architecture documentation.
+See the [documentation site](https://drosen766.github.io/NeuroML2Loihi/) for detailed architecture documentation
+and the API reference (sources in [`docs/`](docs/)).
 
 ## Development
 
