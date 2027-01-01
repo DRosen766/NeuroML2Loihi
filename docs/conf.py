@@ -62,7 +62,7 @@ autodoc_typehints = "description"
 autoclass_content = "both"  # merge class + __init__ docstrings
 
 # Heavy / hard-to-install third-party deps are mocked so the docs build fast and
-# reliably anywhere (e.g. Read the Docs) without the full scientific/hardware
+# reliably anywhere (e.g. GitHub Actions) without the full scientific/hardware
 # stack. Lava in particular is not pip-installable and must always be mocked.
 autodoc_mock_imports = [
     "lava",
